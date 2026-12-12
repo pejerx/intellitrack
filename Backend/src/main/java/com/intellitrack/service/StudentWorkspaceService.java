@@ -312,7 +312,8 @@ public class StudentWorkspaceService {
 
         rows.sort(Comparator
                 .comparing((StudentWorkspaceDto.DeliverableRow row) -> row.dueAt() == null)
-                .thenComparing(row -> row.dueAt() == null ? LocalDateTime.MAX : row.dueAt()));
+                .thenComparing(StudentWorkspaceDto.DeliverableRow::dueAt,
+                        Comparator.nullsLast(Comparator.naturalOrder())));
 
         return rows;
     }

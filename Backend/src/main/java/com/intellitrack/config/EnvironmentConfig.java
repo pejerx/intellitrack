@@ -11,7 +11,7 @@ import java.util.Map;
 @Profile("!test")
 public class EnvironmentConfig {
     @Bean public Dotenv dotenv(ConfigurableEnvironment environment) {
-        var dotenv=Dotenv.configure().ignoreIfMissing().load();
+        var dotenv=DotenvLoader.load();
         Map<String,Object> values=new HashMap<>();
         dotenv.entries(Dotenv.Filter.DECLARED_IN_ENV_FILE).forEach(e->values.put(e.getKey(),e.getValue()));
         environment.getPropertySources().addLast(new MapPropertySource("dotenv",values));

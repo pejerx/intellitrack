@@ -15,6 +15,8 @@
     <description>Backend for IntelliTrack capstone project</description>
     <properties>
         <java.version>21</java.version>
+        <!-- Boot 3.2.0 pins Lombok 1.18.30, which predates JDK 23 support. -->
+        <lombok.version>1.18.46</lombok.version>
         <!-- CVE-2024-1597 (CRITICAL) + CVE-2026-42198 (HIGH): upgrade postgresql driver -->
         <postgresql.version>42.7.6</postgresql.version>
         <!-- CVE-2023-22102 (HIGH): upgrade MySQL connector -->
@@ -193,6 +195,15 @@
                 <configuration>
                     <source>21</source>
                     <target>21</target>
+                    <!-- JDK 23+ no longer runs annotation processors found on the classpath:
+                         declare Lombok explicitly so it runs on every JDK. -->
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                            <version>${lombok.version}</version>
+                        </path>
+                    </annotationProcessorPaths>
                 </configuration>
             </plugin>
             <plugin>
