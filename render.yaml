@@ -15,10 +15,14 @@ services:
         value: 8080
       - key: SPRING_DATASOURCE_URL
         sync: false
+      # Supabase pooler user: postgres.<project-ref>
       - key: SPRING_DATASOURCE_USERNAME
-        value: postgres
+        sync: false
       - key: SPRING_DATASOURCE_PASSWORD
         sync: false
+      # Supabase session pooler allows 15 clients in total
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "5"
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
@@ -41,15 +45,16 @@ services:
         sync: false
       - key: APP_FRONTEND_BASE_URL
         sync: false
-      - key: aws.access-key-id
+      # Supabase Storage (S3 compatible); without these, uploads are lost on every redeploy
+      - key: AWS_ACCESS_KEY_ID
         sync: false
-      - key: aws.secret-access-key
+      - key: AWS_SECRET_ACCESS_KEY
         sync: false
-      - key: aws.s3.bucket-name
+      - key: AWS_S3_BUCKET_NAME
         value: intellitrack-uploads
-      - key: aws.s3.region
-        value: us-east-1
-      - key: aws.s3.endpoint
+      - key: AWS_S3_REGION
+        sync: false
+      - key: AWS_S3_ENDPOINT
         sync: false
       - key: AI_API_KEY
         sync: false
