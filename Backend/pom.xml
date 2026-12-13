@@ -17,6 +17,8 @@
         <java.version>21</java.version>
         <!-- Boot 3.2.0 pins Lombok 1.18.30, which predates JDK 23 support. -->
         <lombok.version>1.18.46</lombok.version>
+        <!-- Lets Mockito's Byte Buddy run tests on JDK 23+; no effect on JDK 21. -->
+        <argLine>-Dnet.bytebuddy.experimental=true</argLine>
         <!-- CVE-2024-1597 (CRITICAL) + CVE-2026-42198 (HIGH): upgrade postgresql driver -->
         <postgresql.version>42.7.6</postgresql.version>
         <!-- CVE-2023-22102 (HIGH): upgrade MySQL connector -->

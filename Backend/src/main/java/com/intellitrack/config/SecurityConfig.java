@@ -76,6 +76,8 @@ public class SecurityConfig {
                                                 .requestMatchers("/api/google/callback").permitAll()
                                                 .requestMatchers(HttpMethod.POST,"/api/automation/deadlines/run").permitAll()
                                                 .requestMatchers("/actuator/health/readiness").permitAll()
+                                                // Spring forwards 403/404 responses to /error; without this, they become a Google login redirect.
+                                                .requestMatchers("/error").permitAll()
                                                 .requestMatchers("/api/dashboard/**", "/api/student/**", "/api/adviser/**", "/api/deliverables/**", "/api/deadlines/**", "/api/analytics/**", "/api/export/**", "/api/submission-summary/**", "/api/status-monitoring/**", "/api/submissions/**").denyAll()
                                                 .requestMatchers("/api/student/workspace/generate-ai-insight", "/api/student/feedback/**").denyAll()
                                                 .requestMatchers("/api/tracking/**", "/api/google/**").hasAnyRole("student", "adviser", "coordinator", "administrator")

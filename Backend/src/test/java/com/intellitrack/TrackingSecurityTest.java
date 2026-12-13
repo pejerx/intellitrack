@@ -106,8 +106,9 @@ class TrackingSecurityTest {
         mvc.perform(get("/api/student-enrollments/awaiting").header("Authorization",bearer(coordinator)))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1)).andExpect(jsonPath("$.data[0].id").value(student.getId()))
             .andExpect(jsonPath("$.data[0].password").doesNotExist()).andExpect(jsonPath("$.data[0].googleId").doesNotExist());
-        var subject=new com.intellitrack.entity.Subject();subject.setCode("PENDING");subject.setName("Pending test");subjects.save(subject);
-        var section=new com.intellitrack.entity.ClassSection();section.setSubject(subject);section.setSection("A");section.setAcademicTerm("2026-2027 / 1");sections.save(section);
+        var subject=new com.intellitrack.entity.Subject();subject.setCode("IT411");subject.setName("Capstone and Research 2");subjects.save(subject);
+        // Enrollment enforces the course catalogue: IT411 in semester 1 uses on-semester sections such as G1.
+        var section=new com.intellitrack.entity.ClassSection();section.setSubject(subject);section.setSection("G1");section.setAcademicTerm("2026-2027 / 1");sections.save(section);
         mvc.perform(post("/api/subjects/sections/"+section.getId()+"/enroll").header("Authorization",bearer(coordinator)).contentType("application/json").content("{\"userId\":"+student.getId()+"}"))
             .andExpect(status().isOk());
         mvc.perform(get("/api/student-enrollments/awaiting").header("Authorization",bearer(coordinator))).andExpect(jsonPath("$.data.length()").value(0));

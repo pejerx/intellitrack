@@ -25,7 +25,12 @@ class ReportExportScopeTest {
         when(tracking.summary(selected)).thenReturn(counts);
         when(summaries.summarize(7L,"coordinator",selected)).thenReturn(explanation);
         when(google.export(user,selected,filters,counts,explanation)).thenReturn(Map.of("url","report"));
-        assertEquals("report",new GoogleWorkspaceController(google,tracking,access,summaries).export(filters).get("url"));
+        var controller=new GoogleWorkspaceController(google,tracking,access,summaries);
+        var history=mock(WorkspaceHistoryService.class);
+        // The controller field-injects its history service; set it as Spring would.
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"history",history);
+        assertEquals("report",controller.export(filters).get("url"));
+        verify(history).save(user,"REPORT_EXPORT",filters,selected,Map.of("url","report"));
         verify(summaries).summarize(7L,"coordinator",selected);
         verifyNoMoreInteractions(summaries);
     }
