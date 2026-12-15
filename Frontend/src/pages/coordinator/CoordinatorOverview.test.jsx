@@ -27,7 +27,10 @@ test('legacy bookmarks match only unassigned academic terms',()=>{
 });
 test('calendar shows requirements without enrollment and supports month navigation',async()=>{
   api.requestJson.mockImplementation(async path=>path==='/academic'?fixture.catalog:path==='/tracking'?{rows:[]}:[]);
-  await render(true);expect(container.textContent).toContain('Proposal');expect(container.textContent).toContain('No enrolled students yet');expect(container.textContent).not.toContain('Archived');
+  await render(true);expect(container.textContent).toContain('Proposal');expect(container.textContent).toContain('No enrolled students yet');
+  // Archived requirements stay off the calendar and active list, and appear only in the restore list.
+  expect(container.querySelector('.deadline-calendar').textContent).not.toContain('Archived');expect(container.querySelector('.calendar-all-deadlines').textContent).not.toContain('Archived');
+  expect(container.querySelector('.calendar-archived-deadlines').textContent).toContain('Archived');expect(container.querySelector('.calendar-archived-deadlines button').textContent).toBe('Restore');
   expect(container.querySelector(`button[aria-label="${manilaToday()}, 1 deadlines"]`)).toBeTruthy();
   await act(async()=>Simulate.click([...container.querySelectorAll('button')].find(b=>b.textContent==='Next month')));
   expect(container.textContent).toContain('0 deadlines this month');

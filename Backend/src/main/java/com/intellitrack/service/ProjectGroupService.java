@@ -105,6 +105,38 @@ public class ProjectGroupService {
         return new ProjectGroupDTO(groups.save(group));
     }
 
+    /**
+     * Adds enrollments to this group, taking each one out of its current group first, in one transaction.
+     * The old group keeps its submissions and is recorded as a former group, exactly as a manual removal would.
+     */
+    public ProjectGroupDTO moveStudents(Long groupId, List<Long> ids) {
+        var target=group(groupId);semesters.requireActive(target.getAcademicTerm());
+        if(target.getAcademicTerm()==null || target.getSubject()==null)
+            throw new IllegalArgumentException("Assign the group's subject and academic term first");
+        for(var enrollment:selected(ids)) {
+            var section=enrollment.getClassSection();
+            if(!Objects.equals(target.getAcademicTerm(),section.getAcademicTerm())
+                    || !target.getSubject().getId().equals(section.getSubject().getId()))
+                throw new IllegalArgumentException(enrollment.getFullName()+" is enrolled in a different subject or term than this group");
+            if(target.getStudents().stream().anyMatch(e->e.getId().equals(enrollment.getId()))) continue;
+            var source=groups.findByStudents_Id(enrollment.getId()).orElse(null);
+            if(source!=null) {
+                semesters.requireActive(source.getAcademicTerm());
+                source.getStudents().removeIf(e->e.getId().equals(enrollment.getId()));
+                groups.saveAndFlush(source);
+                if(!enrollment.getFormerGroupIds().contains(source.getId())) enrollment.getFormerGroupIds().add(source.getId());
+                if(enrollment.getStudent()!=null && enrollment.getStudent().getGroup()!=null && source.getId().equals(enrollment.getStudent().getGroup().getId()))
+                    enrollment.getStudent().setGroup(null);
+                audit.log("GROUP_MEMBER_MOVED",access.current().getId().toString(),"Enrollment","Enrollment "+enrollment.getId()+": moved from group "+source.getId()+" to group "+groupId,"WEB");
+            }
+            target.getStudents().add(enrollment);
+            if(enrollment.getStudent()!=null) notifications.createNotification(enrollment.getStudent().getId(), source==null
+                ?"You were assigned to "+target.getTitle()+" — "+target.getAcademicTerm()+". View My groups & enrollment."
+                :"You were moved from "+source.getTitle()+" to "+target.getTitle()+" — "+target.getAcademicTerm()+". Your submission history is preserved.");
+        }
+        return new ProjectGroupDTO(groups.save(target));
+    }
+
     public ProjectGroupDTO removeStudents(Long groupId, List<Long> ids) {
         var group=group(groupId);semesters.requireActive(group.getAcademicTerm());
         var selected=selected(ids);

@@ -36,7 +36,7 @@ class QaSystemTestCasesTest {
     @Autowired UserRepository users; @Autowired SubjectRepository subjects; @Autowired ClassSectionRepository sections;
     @Autowired StudentEnrollmentRepository enrollments; @Autowired ProjectGroupRepository groups;
     User student,classmate,outsider,adviser,otherAdviser,coordinator,admin;
-    Subject subject; ProjectGroup group;
+    Subject subject; ProjectGroup group; StudentEnrollment studentEnrollment,outsiderEnrollment;
 
     @BeforeEach void setup(){
         String hash=new BCryptPasswordEncoder().encode(PASSWORD);
@@ -50,8 +50,9 @@ class QaSystemTestCasesTest {
         subject=new Subject();subject.setCode("IT411");subject.setName("Capstone and Research 2");subjects.save(subject);
         var section=new ClassSection();section.setSubject(subject);section.setSection("G1");section.setAcademicTerm(TERM);sections.save(section);
         group=new ProjectGroup();group.setTitle("Team QA");group.setCode("GRP-QA");group.setSubject(subject);group.setAcademicTerm(TERM);group.setAdviser(adviser);
-        group.getStudents().add(enroll(student,section,"21-0000-001"));group.getStudents().add(enroll(classmate,section,"21-0000-002"));groups.saveAndFlush(group);
-        enroll(outsider,section,"21-0000-003");
+        studentEnrollment=enroll(student,section,"21-0000-001");
+        group.getStudents().add(studentEnrollment);group.getStudents().add(enroll(classmate,section,"21-0000-002"));groups.saveAndFlush(group);
+        outsiderEnrollment=enroll(outsider,section,"21-0000-003");
     }
     StudentEnrollment enroll(User u,ClassSection section,String id){
         var e=new StudentEnrollment();e.setStudent(u);e.setClassSection(section);e.setStudentId(id);e.setFullName(u.getFirstName()+" "+u.getLastName());
@@ -60,16 +61,16 @@ class QaSystemTestCasesTest {
     String bearer(User u){return "Bearer "+jwt.generateToken(u);}
     LocalDateTime manila(){return LocalDateTime.now(MANILA).withNano(0);}
     String login(String email,String password,String audience){return "{\"email\":\""+email+"\",\"password\":\""+password+"\",\"audience\":\""+audience+"\"}";}
-    JsonNode getJson(String path,User as)throws Exception{return json.readTree(mvc.perform(get(path).header("Authorization",bearer(as))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());}
+    JsonNode getJson(String path,User as)throws Exception{return json.readTree(mvc.perform(get(path).header("Authorization",bearer(as))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));}
     long requirement(Long id,String name,LocalDateTime due,String reason)throws Exception{
         var body=new LinkedHashMap<String,Object>();body.put("id",id);body.put("subjectId",subject.getId());body.put("term",TERM);body.put("name",name);body.put("dueAt",due.toString());body.put("reason",reason);body.put("active",true);
         var result=mvc.perform(post("/api/academic/requirements").header("Authorization",bearer(coordinator)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk()).andReturn();
-        return json.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+        return json.readTree(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("id").asLong();
     }
     long submit(User as,long requirementId,String link)throws Exception{
         var body=Map.of("googleDocUrl",link,"groupId",group.getId(),"deliverableId",requirementId,"notes","QA");
         var result=mvc.perform(post("/api/tracking/submit").header("Authorization",bearer(as)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk()).andReturn();
-        return json.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+        return json.readTree(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("id").asLong();
     }
     JsonNode row(User as,long requirementId)throws Exception{
         // Used with student accounts, which only receive their own rows.
@@ -186,6 +187,53 @@ class QaSystemTestCasesTest {
         // The adviser's analytics are limited to their own group.
         var adviserRows=getJson("/api/tracking",adviser).get("rows");
         assertTrue(StreamSupport.stream(adviserRows.spliterator(),false).allMatch(r->r.get("groupId").asLong()==group.getId()));
+    }
+    // Coordinator: edit, move and delete without dead ends.
+    long newGroup(String code,String title)throws Exception{
+        var body=Map.of("code",code,"title",title,"subjectCode","IT411","academicTerm",TERM);
+        var result=mvc.perform(post("/api/groups").header("Authorization",bearer(coordinator)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk()).andReturn();
+        return json.readTree(result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).get("data").get("id").asLong();
+    }
+    @Test void COORD_moveStudentToAnotherGroupInOneStepKeepingHistory()throws Exception{
+        long id=requirement(null,"QA Before Move",manila().plusDays(5),null);
+        long submission=submit(student,id,"https://github.com/qa/before-move");
+        long bravo=newGroup("GRP-QB","Team Bravo");
+        // Adding someone who is already in a group used to fail; now it moves them, and unassigned students are simply added.
+        mvc.perform(post("/api/groups/"+bravo+"/students/move").header("Authorization",bearer(coordinator)).contentType("application/json")
+            .content(json.writeValueAsString(List.of(studentEnrollment.getId(),outsiderEnrollment.getId()))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.students.length()").value(2));
+        var all=getJson("/api/groups",coordinator).get("data");
+        var members=new HashMap<Long,List<Long>>();
+        for(var g:all){var ids=new ArrayList<Long>();g.get("students").forEach(s->ids.add(s.get("id").asLong()));members.put(g.get("id").asLong(),ids);}
+        assertFalse(members.get(group.getId()).contains(studentEnrollment.getId()),"removed from the old group");
+        assertTrue(members.get(bravo).containsAll(List.of(studentEnrollment.getId(),outsiderEnrollment.getId())));
+        var studentNotices=notices(student);
+        assertTrue(studentNotices.contains("You were moved from Team QA to Team Bravo — "+TERM+". Your submission history is preserved."),studentNotices::toString);
+        assertTrue(notices(outsider).stream().anyMatch(m->m.startsWith("You were assigned to Team Bravo — ")));
+        // The earlier submission and its versions are still there.
+        assertEquals(1,getJson("/api/tracking/"+submission+"/history",student).size());
+        // Moving again is harmless, advisers cannot move students, and subject/term rules still apply.
+        mvc.perform(post("/api/groups/"+bravo+"/students/move").header("Authorization",bearer(coordinator)).contentType("application/json").content("["+studentEnrollment.getId()+"]")).andExpect(status().isOk());
+        mvc.perform(post("/api/groups/"+bravo+"/students/move").header("Authorization",bearer(adviser)).contentType("application/json").content("["+studentEnrollment.getId()+"]")).andExpect(status().isForbidden());
+        var other=new Subject();other.setCode("IT332");other.setName("Capstone and Research 1");subjects.save(other);
+        var otherGroup=new ProjectGroup();otherGroup.setTitle("Elsewhere");otherGroup.setCode("GRP-X");otherGroup.setSubject(other);otherGroup.setAcademicTerm(TERM);groups.saveAndFlush(otherGroup);
+        mvc.perform(post("/api/groups/"+otherGroup.getId()+"/students/move").header("Authorization",bearer(coordinator)).contentType("application/json").content("["+studentEnrollment.getId()+"]"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("different subject or term")));
+    }
+    @Test void COORD_archivedRequirementCanBeRestored()throws Exception{
+        var due=manila().plusDays(4).withSecond(0);
+        long id=requirement(null,"QA Restorable",due,null);
+        var archive=Map.of("id",id,"subjectId",subject.getId(),"term",TERM,"name","QA Restorable","dueAt",due.toString(),"active",false,"reason","Archived");
+        mvc.perform(post("/api/academic/requirements").header("Authorization",bearer(coordinator)).contentType("application/json").content(json.writeValueAsString(archive))).andExpect(status().isOk());
+        assertTrue(StreamSupport.stream(getJson("/api/tracking",student).get("rows").spliterator(),false).noneMatch(r->r.get("deliverableId").asLong()==id),"archived requirement hidden");
+        var restore=new HashMap<String,Object>(archive);restore.put("active",true);restore.put("reason","Restored");
+        mvc.perform(post("/api/academic/requirements").header("Authorization",bearer(coordinator)).contentType("application/json").content(json.writeValueAsString(restore))).andExpect(status().isOk());
+        assertEquals("AWAITING_SUBMISSION",row(student,id).get("status").asText(),"restored requirement visible again");
+        // An empty requirement can be deleted outright; one with submissions must be archived instead.
+        long empty=requirement(null,"QA Delete Me",due,null);
+        mvc.perform(delete("/api/academic/requirements/"+empty).header("Authorization",bearer(coordinator))).andExpect(status().isOk());
+        submit(student,id,"https://github.com/qa/restorable");
+        mvc.perform(delete("/api/academic/requirements/"+id).header("Authorization",bearer(coordinator))).andExpect(status().isBadRequest());
     }
     @Test void FVT_studentCannotSubmitForAGroupTheyAreNotIn()throws Exception{
         long id=requirement(null,"QA Guarded",manila().plusDays(5),null);

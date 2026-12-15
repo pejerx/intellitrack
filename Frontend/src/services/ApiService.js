@@ -372,6 +372,14 @@ class ApiService {
     });
   }
 
+  // Adds students to a group; anyone already in another group of the same subject and term is moved here.
+  async moveStudentsToGroup(groupId, enrollmentIds) {
+    return this.requestJson(`/groups/${groupId}/students/move`, {
+      method: 'POST',
+      body: JSON.stringify(enrollmentIds),
+    });
+  }
+
   async removeStudentsFromGroup(groupId, studentIds) {
     return this.requestJson(`/groups/${groupId}/students`, {
       method: 'DELETE',

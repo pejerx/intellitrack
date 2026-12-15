@@ -51,6 +51,15 @@ public class ProjectGroupController {
                 projectGroupService.assignStudents(groupId, enrollmentIds)));
     }
 
+    /** Adds students to this group, moving any who are currently in another group of the same subject and term. */
+    @PostMapping("/{groupId}/students/move")
+    public ResponseEntity<ApiResponse<ProjectGroupDTO>> moveStudents(
+            @PathVariable Long groupId,
+            @RequestBody List<Long> enrollmentIds) {
+        return ResponseEntity.ok(ApiResponse.success("Students moved successfully",
+                projectGroupService.moveStudents(groupId, enrollmentIds)));
+    }
+
     @DeleteMapping("/{groupId}/students")
     public ResponseEntity<ApiResponse<ProjectGroupDTO>> removeStudents(
             @PathVariable Long groupId,

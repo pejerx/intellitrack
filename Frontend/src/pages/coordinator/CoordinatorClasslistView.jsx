@@ -31,6 +31,7 @@ const CoordinatorClasslistView = () => {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
   const [linkingEnrollmentId, setLinkingEnrollmentId] = useState(null);
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -54,9 +55,10 @@ const CoordinatorClasslistView = () => {
   const [moveSaving, setMoveSaving] = useState(false);
   const [moveError, setMoveError] = useState(null);
 
-  const fetchData = useCallback(async () => {
+  // After an edit, refresh in place (silent) so expanded sections and scroll position stay put.
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const [subjectData, userData] = await Promise.all([
         apiService.requestJson("/subjects/with-sections"),
@@ -84,7 +86,8 @@ const CoordinatorClasslistView = () => {
       await apiService.linkUserToEnrollment(enrollmentId, selectedUserId);
       setLinkingEnrollmentId(null);
       setSelectedUserId(null);
-      fetchData();
+      setNotice("Enrollment linked to the student's account.");
+      fetchData(true);
     } catch (err) {
       console.error("Failed to link user", err);
       setError("Failed to link user: " + (err.message || "Unknown error"));
@@ -134,7 +137,8 @@ const CoordinatorClasslistView = () => {
         classSectionId: addingToSectionId,
       });
       closeAddModal();
-      fetchData();
+      setNotice(`${selectedStudent.firstName || "Student"} ${selectedStudent.lastName || ""} was enrolled.`.replace(/\s+/g, " "));
+      fetchData(true);
     } catch (err) {
       setAddError(err.message || "Failed to enroll student");
     } finally {
@@ -147,8 +151,10 @@ const CoordinatorClasslistView = () => {
     setUnenrollSaving(true);
     try {
       await apiService.unenrollStudent(unenrollTarget.id);
+      setNotice(`${unenrollTarget.fullName} was removed from the classlist.`);
+      setError(null);
       setUnenrollTarget(null);
-      fetchData();
+      fetchData(true);
     } catch (err) {
       setError(
         "Failed to unenroll student: " + (err.message || "Unknown error"),
@@ -164,7 +170,8 @@ const CoordinatorClasslistView = () => {
     try {
       await apiService.requestJson(`/academic/sections/${section.id}`, { method: "DELETE" });
       setError(null);
-      fetchData();
+      setNotice(`Section ${section.section} was deleted.`);
+      fetchData(true);
     } catch (err) {
       setError("Failed to delete section: " + (err.message || "Unknown error"));
     }
@@ -202,8 +209,11 @@ const CoordinatorClasslistView = () => {
         moveModalData.enrollment.id,
         moveTargetSectionId,
       );
+      const target = moveModalData.availableSections.find((s) => String(s.id) === String(moveTargetSectionId));
+      setNotice(`${moveModalData.enrollment.fullName} moved to ${target ? `${target.subjectCode} ${target.section}` : "the selected section"}.`);
+      setError(null);
       closeMoveModal();
-      fetchData();
+      fetchData(true);
     } catch (err) {
       setMoveError(err.message || "Failed to move student");
     } finally {
@@ -528,12 +538,15 @@ const CoordinatorClasslistView = () => {
         </p>
       </div>
 
-      <AwaitingEnrollment subjects={subjectsWithSections} onChanged={fetchData}/>
+      <AwaitingEnrollment subjects={subjectsWithSections} onChanged={() => fetchData(true)}/>
       <div className="tracking-filters"><label>School year<select value={schoolYear} onChange={e=>setSchoolYear(e.target.value)}><option value="">All years</option>{years.map(y=><option key={y}>{y}</option>)}</select></label><label>Semester<select value={semester} onChange={e=>setSemester(e.target.value)}><option value="">All semesters</option><option value="1">First semester</option><option value="2">Second semester</option></select></label></div>
       <p className="management-help">Showing active classlists. <Link to="/coordinator/setup?tab=semesters">View semester history</Link> or <Link to="/coordinator/classlist">import a new classlist</Link>.</p>
       {!visibleSubjects.length&&subjectsWithSections.length>0&&<p>No sections match these filters.</p>}
       {error && (
-        <div style={{ marginBottom: "1rem", color: "#b91c1c" }}>{error}</div>
+        <div role="alert" style={{ marginBottom: "1rem", color: "#b91c1c" }}>{error}</div>
+      )}
+      {notice && !error && (
+        <p role="status" className="tracking-notice">{notice}</p>
       )}
 
       <div>

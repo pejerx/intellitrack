@@ -44,9 +44,10 @@ const CoordinatorGroupManagement = () => {
   const [deleteReview, setDeleteReview] = useState(null);
   const [deleteSaving, setDeleteSaving] = useState(false);
 
-  const fetchData = useCallback(async () => {
+  // After an edit, refresh in place (silent) so open dialogs, filters and scroll position stay put.
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const [groupsData, usersData, enrollmentsData, subjectsRes] = await Promise.all([
         apiService.getGroups(),
@@ -144,7 +145,7 @@ const CoordinatorGroupManagement = () => {
         }
         setSuccess("Group created successfully!");
       }
-      await fetchData();
+      await fetchData(true);
       setShowGroupModal(false);
       setNewGroup({ code: "", title: "", adviserId: "", subjectCode: "", academicTerm: initialTerm() });
       setEditingId(null);
@@ -182,7 +183,7 @@ const CoordinatorGroupManagement = () => {
       await apiService.confirmDeleteGroup(deleteReview.id, deleteReview.reviewVersion);
       setDeleteReview(null);
       setSuccess(`Group ${deleteReview.code} and its reviewed history were deleted.`);
-      await fetchData();
+      await fetchData(true);
     } catch (err) {
       setError(err.message || "Failed to delete group.");
       setDeleteReview(null);
@@ -207,16 +208,7 @@ const CoordinatorGroupManagement = () => {
       );
       return; // grayed out — do nothing
     }
-    const existingGroup = getStudentGroupInfo(enrollment.id);
-    if (existingGroup) {
-      if (
-        !window.confirm(
-          `${enrollment.fullName} is already in group ${existingGroup.code}. Are you sure you want to try adding them?`,
-        )
-      ) {
-        return;
-      }
-    }
+    // Students already in another group are moved here when the assignments are saved.
     if (!selectedEnrollmentIds.includes(enrollment.id)) {
       setSelectedEnrollmentIds([...selectedEnrollmentIds, enrollment.id]);
     }
@@ -244,7 +236,7 @@ const CoordinatorGroupManagement = () => {
             students: prev.students.filter((s) => s.id !== enrollmentId),
           }));
           setSuccess("Student removed successfully!");
-          fetchData(); // background refresh
+          fetchData(true); // background refresh
         } catch (err) {
           console.error("Failed to remove student", err);
           setError(err.message || "Failed to remove student.");
@@ -258,13 +250,18 @@ const CoordinatorGroupManagement = () => {
       setError(null);
       setSuccess(null);
       if (selectedEnrollmentIds.length > 0) {
-        await apiService.assignStudentsToGroup(
+        const moved = selectedEnrollmentIds.filter((id) => getStudentGroupInfo(id)).length;
+        const added = selectedEnrollmentIds.length - moved;
+        await apiService.moveStudentsToGroup(
           selectedGroup.id,
           selectedEnrollmentIds,
         );
+        setSuccess(
+          [added && `${added} student${added === 1 ? "" : "s"} added`, moved && `${moved} moved from another group`]
+            .filter(Boolean).join(", ") + ` — ${selectedGroup.code} updated.`,
+        );
+        await fetchData(true);
       }
-      setSuccess("Students assigned successfully!");
-      await fetchData();
       setShowAssignModal(false);
       setSelectedGroup(null);
       setSelectedEnrollmentIds([]);
@@ -784,7 +781,7 @@ const CoordinatorGroupManagement = () => {
                                     marginTop: "0.25rem",
                                   }}
                                 >
-                                  Already in group: {existingGroup.code}
+                                  In {existingGroup.code} — select to move here
                                 </div>
                               )}
                             </div>
@@ -903,6 +900,11 @@ const CoordinatorGroupManagement = () => {
                               {enrollment.studentId} • {enrollment.subjectCode}{" "}
                               • {enrollment.sectionName}
                             </div>
+                            {getStudentGroupInfo(enrollmentId) && (
+                              <div style={{ fontSize: "0.7rem", color: "#b45309", marginTop: "0.25rem" }}>
+                                Will be moved from {getStudentGroupInfo(enrollmentId).code}
+                              </div>
+                            )}
                           </div>
                           <button
                             onClick={() => handleRemoveStudent(enrollmentId)}
@@ -954,6 +956,7 @@ const CoordinatorGroupManagement = () => {
                 onClick={handleSaveAssignments}
               >
                 <CheckCircle2 size={16} /> Save Assignments
+                {selectedEnrollmentIds.length > 0 && ` (${selectedEnrollmentIds.length})`}
               </button>
             </div>
           </div>
