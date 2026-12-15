@@ -155,7 +155,7 @@ public class SubjectController {
         }
         StudentEnrollment enrollment = new StudentEnrollment();
         enrollment.setStudent(user);
-        com.intellitrack.service.CapstoneCoursePolicy.section(section.getSubject().getCode(),section.getAcademicTerm(),section.getSection());
+        // The section already exists (validated when created or imported); legacy section names are accepted.
         enrollment.setClassSection(section);
         enrollment.setStudentId(user.getStudentId() != null ? user.getStudentId() : "");
         enrollment.setFullName(user.getFirstName() + " " + user.getLastName());
@@ -208,7 +208,6 @@ public class SubjectController {
         Long sourceSubjectId = enrollment.getClassSection().getSubject().getId();
         Long targetSubjectId = targetSection.getSubject().getId();
         com.intellitrack.service.CapstoneCoursePolicy.name(targetSection.getSubject().getCode(),targetSection.getSubject().getName());
-        com.intellitrack.service.CapstoneCoursePolicy.section(targetSection.getSubject().getCode(), targetSection.getAcademicTerm(), targetSection.getSection());
         if (!sourceSubjectId.equals(targetSubjectId) || !java.util.Objects.equals(enrollment.getClassSection().getAcademicTerm(),targetSection.getAcademicTerm())) {
             if(groupRepository.existsByStudents_Id(enrollmentId) || !enrollment.getFormerGroupIds().isEmpty()
                 || enrollment.getPreviousEnrollmentId()!=null || studentEnrollmentRepository.findAll().stream().anyMatch(e->java.util.Objects.equals(e.getPreviousEnrollmentId(),enrollmentId)))
@@ -236,7 +235,6 @@ public class SubjectController {
         }
 
         semesters.requireActive(enrollment.getClassSection().getAcademicTerm());semesters.requireActive(targetSection.getAcademicTerm());
-        com.intellitrack.service.CapstoneCoursePolicy.section(targetSection.getSubject().getCode(),targetSection.getAcademicTerm(),targetSection.getSection());
         enrollment.setClassSection(targetSection);
         StudentEnrollment saved = studentEnrollmentRepository.save(enrollment);
         return ResponseEntity.ok(ApiResponse.success("Student moved successfully", toEnrollmentDto(saved)));

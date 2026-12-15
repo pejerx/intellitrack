@@ -235,6 +235,53 @@ class QaSystemTestCasesTest {
         submit(student,id,"https://github.com/qa/restorable");
         mvc.perform(delete("/api/academic/requirements/"+id).header("Authorization",bearer(coordinator))).andExpect(status().isBadRequest());
     }
+    JsonNode send(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,Object body,int expected)throws Exception{
+        var result=mvc.perform(request.header("Authorization",bearer(coordinator)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().is(expected)).andReturn();
+        String text=result.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        return text.isEmpty()?null:json.readTree(text);
+    }
+    @Test void SETUP_addManuallyCreatesNewSubjectsAndSections()throws Exception{
+        long id=send(post("/api/academic/subjects"),Map.of("code","cs101","name","Introduction to Computing"),200).get("id").asLong();
+        var withSections=getJson("/api/subjects/with-sections",coordinator).get("data");
+        assertTrue(StreamSupport.stream(withSections.spliterator(),false).anyMatch(s->s.get("code").asText().equals("CS101")),"new subject listed in Students & sections");
+        send(post("/api/academic/sections"),Map.of("subjectId",id,"section","Block A","term",TERM),200);
+        assertTrue(StreamSupport.stream(getJson("/api/academic",coordinator).get("sections").spliterator(),false)
+            .anyMatch(s->s.get("subjectId").asLong()==id&&s.get("name").asText().equals("Block A")&&s.get("term").asText().equals(TERM)));
+        var typo=send(post("/api/academic/subjects"),Map.of("code","IT322","name","Capstone 1"),400);
+        assertTrue(typo.get("message").asText().contains("Did you mean IT332"));
+        send(post("/api/academic/subjects"),Map.of("code","CS101","name","Again"),400);
+    }
+    @Test void SETUP_resolvingLegacySectionsPreviewsThenAssignsConnectedSectionsAndGroups()throws Exception{
+        var legacyA=new ClassSection();legacyA.setSubject(subject);legacyA.setSection("GO1");sections.save(legacyA);
+        var legacyB=new ClassSection();legacyB.setSubject(subject);legacyB.setSection("G02");sections.save(legacyB);
+        var oldTeam=new ProjectGroup();oldTeam.setTitle("Legacy Team");oldTeam.setCode("GRP-OLD");oldTeam.setSubject(subject);oldTeam.setAdviser(adviser);
+        var legacyStudent=users.save(new User("Lee","Legacy","qa-legacy@test.invalid","hash","student"));
+        var legacyMate=users.save(new User("Lia","Legacy","qa-legacy2@test.invalid","hash","student"));
+        var legacyEnrollment=enroll(legacyStudent,legacyA,"19-0000-001");
+        oldTeam.getStudents().add(legacyEnrollment);oldTeam.getStudents().add(enroll(legacyMate,legacyB,"19-0000-002"));groups.saveAndFlush(oldTeam);
+        var emptyGroup=new ProjectGroup();emptyGroup.setTitle("Empty Legacy");emptyGroup.setCode("GRP-EMPTY");emptyGroup.setSubject(subject);groups.saveAndFlush(emptyGroup);
+        // The catalog shows the termless sections with their student counts.
+        assertTrue(StreamSupport.stream(getJson("/api/academic",coordinator).get("sections").spliterator(),false).anyMatch(s->s.get("id").asLong()==legacyA.getId()&&s.get("term").isNull()&&s.get("students").asInt()==1));
+        // Preview: lists both connected sections and the team, warns about legacy names, saves nothing.
+        var preview=send(put("/api/academic/sections/"+legacyA.getId()+"/term"),Map.of("term",TERM,"preview",true),200);
+        assertEquals(2,preview.get("sections").size());assertEquals("GRP-OLD",preview.get("groups").get(0).get("code").asText());
+        assertTrue(preview.get("warnings").size()>=1,"legacy names are flagged");
+        assertNull(sections.findById(legacyB.getId()).orElseThrow().getAcademicTerm(),"preview saves nothing");
+        // Confirm: the legacy names are accepted and everything connected gets the term.
+        send(put("/api/academic/sections/"+legacyA.getId()+"/term"),Map.of("term",TERM),200);
+        assertEquals(TERM,sections.findById(legacyB.getId()).orElseThrow().getAcademicTerm());
+        assertEquals(TERM,groups.findById(oldTeam.getId()).orElseThrow().getAcademicTerm());
+        send(put("/api/academic/sections/"+legacyA.getId()+"/term"),Map.of("term","2026-2027 / 2"),400);
+        // Issue 1.1/1.2: the legacy student can now join a new group, and new students can be enrolled in the legacy section.
+        long yellow=newGroup("GRP-YELLOW","Yellow");
+        send(post("/api/groups/"+yellow+"/students/move"),List.of(legacyEnrollment.getId()),200);
+        var newcomer=users.save(new User("Nia","New","qa-new@test.invalid","hash","student"));
+        send(post("/api/subjects/sections/"+legacyA.getId()+"/enroll"),Map.of("userId",newcomer.getId()),200);
+        // An empty legacy group gets its term from Edit group; afterwards the term is fixed.
+        send(put("/api/groups/"+emptyGroup.getId()),Map.of("academicTerm",TERM),200);
+        assertEquals(TERM,groups.findById(emptyGroup.getId()).orElseThrow().getAcademicTerm());
+        send(put("/api/groups/"+emptyGroup.getId()),Map.of("academicTerm","2026-2027 / 2"),400);
+    }
     @Test void FVT_studentCannotSubmitForAGroupTheyAreNotIn()throws Exception{
         long id=requirement(null,"QA Guarded",manila().plusDays(5),null);
         mvc.perform(post("/api/tracking/submit").header("Authorization",bearer(outsider)).contentType("application/json")

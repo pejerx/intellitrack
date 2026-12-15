@@ -106,8 +106,45 @@ const CoordinatorGroupManagement = () => {
     const notAssignedToCurrent = selectedGroup
       ? !getAssignedEnrollmentIds(selectedGroup).includes(e.id)
       : true;
-    return matchesSearch && matchesSection && notAssignedToCurrent && e.academicTerm === selectedGroup?.academicTerm && (!selectedGroup?.subjectCode || e.subjectCode === selectedGroup.subjectCode);
+    return matchesSearch && matchesSection && notAssignedToCurrent && !!selectedGroup?.academicTerm && e.academicTerm === selectedGroup.academicTerm && !!selectedGroup.subjectCode && e.subjectCode === selectedGroup.subjectCode;
   });
+
+  // Explains an empty member list and points to the screen that fixes it.
+  const emptyReason = (() => {
+    if (!selectedGroup) return null;
+    if (!selectedGroup.subjectCode || !selectedGroup.academicTerm)
+      return { text: "This group has no subject or academic term yet. Close this window, use Edit to set them, then add members." };
+    if (assignSearch || assignSectionFilter) return { text: "No students match your search or section filter." };
+    const sameSubject = enrollments.filter((e) => e.subjectCode === selectedGroup.subjectCode);
+    const inTerm = sameSubject.filter((e) => e.academicTerm === selectedGroup.academicTerm).length;
+    const noTerm = sameSubject.filter((e) => !e.academicTerm).length;
+    if (inTerm) return { text: `All ${selectedGroup.subjectCode} students in ${selectedGroup.academicTerm} are already in this group.` };
+    if (noTerm) return {
+      text: `No ${selectedGroup.subjectCode} students are enrolled in ${selectedGroup.academicTerm} yet. ${noTerm} ${selectedGroup.subjectCode} student${noTerm === 1 ? " is" : "s are"} in sections without an academic term; assign the term to those sections first.`,
+      link: { to: "/coordinator/setup?tab=subjects", label: "Assign section terms in Academic setup" },
+    };
+    return {
+      text: `No ${selectedGroup.subjectCode} students are enrolled in ${selectedGroup.academicTerm}. Import a classlist or add students to a section first.`,
+      link: { to: "/coordinator/classlist-view", label: "Open Students & sections" },
+    };
+  })();
+
+  const [adviserSaving, setAdviserSaving] = useState(null);
+  const handleAssignAdviser = async (group, adviserId) => {
+    const adviser = advisers.find((a) => String(a.id) === String(adviserId));
+    setAdviserSaving(group.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiService.assignAdviserToGroup(group.id, Number(adviserId));
+      setSuccess(`${adviser ? `${adviser.firstName} ${adviser.lastName}` : "The adviser"} now advises ${group.code}. The adviser and the group's students were notified.`);
+      await fetchData(true);
+    } catch (err) {
+      setError(err.message || "Failed to assign adviser.");
+    } finally {
+      setAdviserSaving(null);
+    }
+  };
 
   const handleCreateOrUpdateGroup = async () => {
     if (!newGroup.code || !newGroup.title) {
@@ -161,7 +198,7 @@ const CoordinatorGroupManagement = () => {
       code: group.code,
       title: group.title,
       adviserId: group.adviser?.id ? String(group.adviser.id) : "",
-      subjectCode: group.subjectCode || "", academicTerm: group.academicTerm || "",
+      subjectCode: group.subjectCode || "", academicTerm: group.academicTerm || initialTerm(),
     });
     setShowGroupModal(true);
   };
@@ -372,13 +409,21 @@ const CoordinatorGroupManagement = () => {
                   <td style={{ fontWeight: 600, color: "#1f2937" }}>
                     {group.code}
                   </td>
-                  <td>{group.title}<span className="scope-note">{group.subjectCode||'Subject not assigned'} · {group.academicTerm||'Term not assigned'}</span>{(!group.subjectCode||!group.academicTerm)&&<span className="scope-note">Incomplete setup: create a group with a subject and term before adding members.</span>}</td>
+                  <td>{group.title}<span className="scope-note">{group.subjectCode||'Subject not assigned'} · {group.academicTerm||'Term not assigned'}</span>{(!group.subjectCode||!group.academicTerm)&&<span className="scope-note">Incomplete setup: use Edit to set the subject and term before adding members.</span>}</td>
                   <td>
-                    {group.adviser ? (
-                      `${group.adviser.firstName} ${group.adviser.lastName}`
-                    ) : (
-                      <span style={{ color: "#9ca3af" }}>Unassigned</span>
-                    )}
+                    {/* Change the adviser right here; students see their adviser through the group. */}
+                    <select
+                      className="form-select"
+                      aria-label={`Adviser for ${group.code}`}
+                      value={group.adviser?.id ? String(group.adviser.id) : ""}
+                      disabled={adviserSaving === group.id}
+                      onChange={(e) => e.target.value && handleAssignAdviser(group, e.target.value)}
+                    >
+                      {!group.adviser && <option value="">Unassigned: choose…</option>}
+                      {advisers.map((a) => (
+                        <option key={a.id} value={String(a.id)}>{a.firstName} {a.lastName}</option>
+                      ))}
+                    </select>
                   </td>
                   <td>
                     <div
@@ -511,7 +556,7 @@ const CoordinatorGroupManagement = () => {
                 />
               </div>
               <div className="form-group">
-                <AcademicTermFields value={newGroup.academicTerm} disabled={!!editingId} onChange={value=>setNewGroup({...newGroup,academicTerm:value})}/><label className="form-label">Subject</label>
+                <AcademicTermFields value={newGroup.academicTerm} disabled={!!editingId && !!groups.find(g=>g.id===editingId)?.academicTerm} onChange={value=>setNewGroup({...newGroup,academicTerm:value})}/>{!!editingId && !groups.find(g=>g.id===editingId)?.academicTerm && <p className="form-help">This group has no academic term yet. Choose one; its members' sections must already be in that term.</p>}<label className="form-label">Subject</label>
                 <select
                   className="form-select"
                   value={newGroup.subjectCode}
@@ -696,7 +741,8 @@ const CoordinatorGroupManagement = () => {
                           fontSize: "0.875rem",
                         }}
                       >
-                        No available students found
+                        <p style={{ margin: 0 }}>{emptyReason?.text || "No available students found"}</p>
+                        {emptyReason?.link && <p style={{ marginTop: "0.75rem" }}><Link to={emptyReason.link.to}>{emptyReason.link.label}</Link></p>}
                       </div>
                     ) : (
                       filteredAvailableEnrollments.map((enrollment) => {
@@ -954,6 +1000,8 @@ const CoordinatorGroupManagement = () => {
               <button
                 className="btn btn-primary"
                 onClick={handleSaveAssignments}
+                disabled={selectedEnrollmentIds.length === 0}
+                title={selectedEnrollmentIds.length === 0 ? "Select students on the left first" : undefined}
               >
                 <CheckCircle2 size={16} /> Save Assignments
                 {selectedEnrollmentIds.length > 0 && ` (${selectedEnrollmentIds.length})`}
