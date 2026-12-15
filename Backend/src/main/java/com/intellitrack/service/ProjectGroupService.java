@@ -55,8 +55,16 @@ public class ProjectGroupService {
 
     public ProjectGroupDTO updateGroup(Long id, GroupRequest request) {
         var group=group(id);semesters.requireActive(group.getAcademicTerm());
-        if(request.getAcademicTerm()!=null && !Objects.equals(group.getAcademicTerm(),TrackingPolicy.term(request.getAcademicTerm())))
-            throw new IllegalArgumentException("Use Academic setup to assign a legacy term, or carry the team to a new term");
+        String requestedTerm=request.getAcademicTerm()==null?null:TrackingPolicy.term(request.getAcademicTerm());
+        if(group.getAcademicTerm()==null && requestedTerm!=null) {
+            // A legacy group without a term gets one once; its members' sections must already be in that term.
+            semesters.requireActive(requestedTerm);
+            var mismatched=group.getStudents().stream().filter(e->!requestedTerm.equals(e.getClassSection().getAcademicTerm())).map(e->e.getClassSection().getSection()).distinct().toList();
+            if(!mismatched.isEmpty())
+                throw new IllegalArgumentException("Members of this group are in sections without "+requestedTerm+" ("+String.join(", ",mismatched)+"). Assign the term to those sections in Academic setup first; the group is updated with them.");
+            group.setAcademicTerm(requestedTerm);
+        } else if(request.getAcademicTerm()!=null && !Objects.equals(group.getAcademicTerm(),requestedTerm))
+            throw new IllegalArgumentException("A group's academic term cannot be changed once set. Create a new group for another term.");
         if(request.getCode()!=null) group.setCode(required(request.getCode(),"Group code"));
         if(request.getTitle()!=null) group.setTitle(required(request.getTitle(),"Group title"));
         if(request.getSubjectCode()!=null) {

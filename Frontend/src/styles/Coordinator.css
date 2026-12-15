@@ -141,3 +141,8 @@
 .cloud-classlist-files { list-style: none; padding: 0; max-height: 320px; overflow-y: auto; border-top: 1px solid #e3e8f0; }
 .cloud-classlist-files li { border-bottom: 1px solid #e3e8f0; }
 .cloud-classlist-files button { width: 100%; text-align: left; justify-content: flex-start; margin: 3px 0; }
+
+/* Term assignment preview in Academic setup. */
+.resolve-preview{border:1px solid #f0c36d;background:#fffaf0;border-radius:10px;padding:14px 16px;margin:12px 0}
+.resolve-preview h3{margin:0 0 6px}
+.resolve-terms .tracking-table{margin-top:12px}

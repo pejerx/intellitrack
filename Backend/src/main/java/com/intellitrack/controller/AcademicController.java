@@ -90,8 +90,8 @@ public class AcademicController {
     @GetMapping
     public Map<String,Object> catalog(){
         return map("archivedTerms",semesters.archivedTerms(),"subjects",subjects.findAll().stream().map(s->map("id",s.getId(),"code",s.getCode(),"name",s.getName())).toList(),
-            "sections",sections.findAll().stream().map(s->map("id",s.getId(),"name",s.getSection(),"subjectId",s.getSubject().getId(),"term",s.getAcademicTerm())).toList(),
-            "groups",groups.findAllWithAllRelations().stream().map(g->map("id",g.getId(),"name",g.getTitle(),"subjectId",g.getSubject()==null?null:g.getSubject().getId(),"term",g.getAcademicTerm(),"previousGroupId",g.getPreviousGroupId(),"members",g.getStudents().size(),"eligible",g.getStudents().stream().filter(e->e.getProgression()==StudentEnrollment.Progression.ELIGIBLE).count())).toList(),
+            "sections",sections.findAll().stream().map(s->map("id",s.getId(),"name",s.getSection(),"subjectId",s.getSubject().getId(),"term",s.getAcademicTerm(),"students",enrollments.findByClassSectionId(s.getId()).size())).toList(),
+            "groups",groups.findAllWithAllRelations().stream().map(g->map("id",g.getId(),"name",g.getTitle(),"code",g.getCode(),"subjectId",g.getSubject()==null?null:g.getSubject().getId(),"term",g.getAcademicTerm(),"previousGroupId",g.getPreviousGroupId(),"members",g.getStudents().size(),"eligible",g.getStudents().stream().filter(e->e.getProgression()==StudentEnrollment.Progression.ELIGIBLE).count())).toList(),
             "deliverables",deliverables.findAllWithSubjectAndSection().stream().map(d->map("id",d.getId(),"name",d.getName(),"subjectId",d.getSubject()==null?null:d.getSubject().getId(),"term",d.getAcademicTerm(),"dueAt",d.getDueAt(),"active",d.isActive()&&!d.isArchived())).toList());
     }
     public record Offering(Long subjectId,String section,String term) {}
@@ -127,23 +127,47 @@ public class AcademicController {
         sections.delete(section);
         audit.log("SECTION_DELETED", access.current().getId().toString(), "Academic", "Empty section " + id + " (" + section.getSection() + ") deleted", "WEB");
     }
-    public record TermAssignment(String term) {}
+    public record TermAssignment(String term, Boolean preview) { public TermAssignment(String term){this(term,null);} }
+    /**
+     * Gives a legacy section (no academic term) its term. A group belongs to one term, so every section and
+     * group connected through shared team members receives the same term. With preview=true nothing is saved;
+     * the response lists what would change so the coordinator can confirm. Terms cannot be changed afterwards.
+     */
     @PutMapping("/sections/{id}/term")
-    public void assignTerm(@PathVariable Long id,@RequestBody TermAssignment req){
-        var section=sections.findById(id).orElseThrow(); String term=requiredTerm(req.term());semesters.requireActive(term);
-        if(section.getAcademicTerm()!=null&&!section.getAcademicTerm().equals(term))throw new IllegalArgumentException("Existing terms are immutable. Create a new section for the new term.");
-        // Follow all connected sections, including other groups in a cross-section team.
-        var allGroups=groups.findAllWithAllRelations();Set<Long> affected=new HashSet<>();affected.add(id);
+    public Map<String,Object> assignTerm(@PathVariable Long id,@RequestBody TermAssignment req){
+        var section=sections.findById(id).orElseThrow(()->new com.intellitrack.exception.ResourceNotFoundException("Section not found"));
+        String term=requiredTerm(req.term());semesters.requireActive(term);
+        if(section.getAcademicTerm()!=null&&!section.getAcademicTerm().equals(term))throw new IllegalArgumentException("Section "+section.getSection()+" already belongs to "+section.getAcademicTerm()+". Terms cannot be changed; create a new section for another term.");
+        var allGroups=groups.findAllWithAllRelations();
+        Map<Long,ClassSection> affected=new LinkedHashMap<>();affected.put(id,section);
         boolean expanded;
-        do {expanded=false;for(var g:allGroups)if(g.getStudents().stream().anyMatch(e->affected.contains(e.getClassSection().getId())))
-            for(var e:g.getStudents()) if(affected.add(e.getClassSection().getId()))expanded=true;
+        do {expanded=false;for(var g:allGroups)if(g.getStudents().stream().anyMatch(e->affected.containsKey(e.getClassSection().getId())))
+            for(var e:g.getStudents()) if(affected.putIfAbsent(e.getClassSection().getId(),e.getClassSection())==null)expanded=true;
         } while(expanded);
-        for(var g:allGroups) if(g.getStudents().stream().anyMatch(e->affected.contains(e.getClassSection().getId()))){
-            if(g.getAcademicTerm()!=null&&!g.getAcademicTerm().equals(term))throw new IllegalArgumentException("Group is already assigned to a different term");
-            for(var e:g.getStudents()) {var cs=e.getClassSection();if(cs.getAcademicTerm()!=null&&!cs.getAcademicTerm().equals(term))throw new IllegalArgumentException("Group members have conflicting terms");CapstoneCoursePolicy.section(cs.getSubject().getCode(),term,cs.getSection());cs.setAcademicTerm(term);sections.save(cs);}
-            g.setAcademicTerm(term);groups.save(g);
+        var affectedGroups=allGroups.stream().filter(g->g.getStudents().stream().anyMatch(e->affected.containsKey(e.getClassSection().getId()))).toList();
+        for(var g:affectedGroups)
+            if(g.getAcademicTerm()!=null&&!g.getAcademicTerm().equals(term))
+                throw new IllegalArgumentException("Group "+g.getCode()+" shares students with section "+section.getSection()+" but belongs to "+g.getAcademicTerm()+". Choose "+g.getAcademicTerm()+" instead.");
+        List<String> warnings=new ArrayList<>();
+        for(var cs:affected.values()){
+            if(cs.getAcademicTerm()!=null&&!cs.getAcademicTerm().equals(term))
+                throw new IllegalArgumentException("Section "+cs.getSection()+" shares a group with section "+section.getSection()+" but belongs to "+cs.getAcademicTerm()+". Choose "+cs.getAcademicTerm()+" instead.");
+            boolean duplicate=sections.findAll().stream().anyMatch(o->!affected.containsKey(o.getId())&&o.getSubject().getId().equals(cs.getSubject().getId())
+                &&o.getSection().equals(cs.getSection())&&term.equals(o.getAcademicTerm()));
+            if(duplicate)throw new IllegalArgumentException(cs.getSubject().getCode()+" already has a section "+cs.getSection()+" in "+term+". Move these students into that section instead.");
+            // Imported sections must follow the on/off-semester naming; legacy sections keep their names, flagged for review.
+            try{CapstoneCoursePolicy.section(cs.getSubject().getCode(),term,cs.getSection());}
+            catch(IllegalArgumentException naming){warnings.add(cs.getSubject().getCode()+" "+cs.getSection()+": "+naming.getMessage().replace(" Correct the section; identifiers are never merged automatically.",""));}
         }
-        CapstoneCoursePolicy.section(section.getSubject().getCode(),term,section.getSection());section.setAcademicTerm(term);sections.save(section);audit.log("TERM_ASSIGNED",access.current().getId().toString(),"Academic","Section "+id+" assigned to "+term,"WEB");
+        var result=map("term",term,
+            "sections",affected.values().stream().map(cs->map("id",cs.getId(),"name",cs.getSection(),"subject",cs.getSubject().getCode())).toList(),
+            "groups",affectedGroups.stream().map(g->map("id",g.getId(),"code",g.getCode(),"title",g.getTitle())).toList(),
+            "warnings",warnings);
+        if(Boolean.TRUE.equals(req.preview()))return result;
+        for(var cs:affected.values()){cs.setAcademicTerm(term);sections.save(cs);}
+        for(var g:affectedGroups){g.setAcademicTerm(term);groups.save(g);}
+        audit.log("TERM_ASSIGNED",access.current().getId().toString(),"Academic","Section "+id+" assigned to "+term+" with "+(affected.size()-1)+" connected section(s) and "+affectedGroups.size()+" group(s)","WEB");
+        return result;
     }
     public record Requirement(Long id,Long subjectId,String term,String name,LocalDateTime dueAt,String reason,boolean active) {}
     @PostMapping("/requirements")

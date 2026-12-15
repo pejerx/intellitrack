@@ -362,7 +362,6 @@ public class ClasslistImportService {
 
         // Check by userId (covers Google OAuth users whose studentId differs from the
         // Excel-imported one)
-        CapstoneCoursePolicy.section(section.getSubject().getCode(),section.getAcademicTerm(),section.getSection());
         if (studentEnrollmentRepository.existsByClassSectionIdAndStudent_Id(section.getId(), user.getId())) {
             throw new IllegalArgumentException(displayName + " is already enrolled in this section");
         }

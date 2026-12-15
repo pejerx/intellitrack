@@ -19,6 +19,16 @@ class CapstoneCoursePolicyTest {
         assertThrows(IllegalArgumentException.class,()->CapstoneCoursePolicy.section("IT411","2026-2027 / 1","G02"));
         assertThrows(IllegalArgumentException.class,()->CapstoneCoursePolicy.section("IT332","2026-2027 / 1","G00"));
     }
+    @Test void coordinatorsCanAddOtherSubjectsButCapstoneTyposAreCaught(){
+        assertEquals("CS101",CapstoneCoursePolicy.code(" cs101 "));
+        assertEquals("Introduction to Computing",CapstoneCoursePolicy.name("CS101"," Introduction  to Computing "));
+        assertThrows(IllegalArgumentException.class,()->CapstoneCoursePolicy.name("CS101"," "));
+        assertThrows(IllegalArgumentException.class,()->CapstoneCoursePolicy.code("IT441"));
+        assertThrows(IllegalArgumentException.class,()->CapstoneCoursePolicy.code("!"));
+        // Other subjects have no on/off-semester naming rule; any non-blank section name is fine.
+        assertDoesNotThrow(()->CapstoneCoursePolicy.section("CS101","2026-2027 / 1","Block A"));
+        assertFalse(CapstoneCoursePolicy.offSemester("CS101","2026-2027 / 2"));
+    }
     @Test void semesterCycleCrossesSchoolYears(){
         assertFalse(CapstoneCoursePolicy.offSemester("IT332","2025-2026 / 2"));
         assertFalse(CapstoneCoursePolicy.offSemester("IT411","2026-2027 / 1"));

@@ -14,18 +14,12 @@ import apiService from "../../services/ApiService";
 import {Link} from 'react-router-dom';
 import AwaitingEnrollment from '../../components/AwaitingEnrollment';
 
-const isValidCapstoneSection = (code, term, section) => {
-  if (!['IT332', 'IT411'].includes(code) || !term) return false;
-  const regularSemester = code === 'IT332' ? ' / 2' : ' / 1';
-  const pattern = term.endsWith(regularSemester) ? /^G[1-9][0-9]*$/i : /^G0[1-9][0-9]*$/i;
-  return pattern.test((section || '').trim());
-};
 
 const CoordinatorClasslistView = () => {
   const [subjectsWithSections, setSubjectsWithSections] = useState([]);
   const [schoolYear,setSchoolYear]=useState(''),[semester,setSemester]=useState('');
   const years=[...new Set(subjectsWithSections.flatMap(s=>(s.sections||[]).filter(c=>!c.semesterArchived).map(c=>c.academicTerm?.split(' / ')[0]).filter(Boolean)))].sort().reverse();
-  const visibleSubjects=subjectsWithSections.map(s=>({...s,sections:(s.sections||[]).filter(c=>!c.semesterArchived).filter(c=>(!schoolYear||c.academicTerm?.startsWith(schoolYear+' / '))&&(!semester||c.academicTerm?.endsWith(' / '+semester)))})).filter(s=>s.sections.length);
+  const visibleSubjects=subjectsWithSections.map(s=>({...s,sections:(s.sections||[]).filter(c=>!c.semesterArchived).filter(c=>(!schoolYear||c.academicTerm?.startsWith(schoolYear+' / '))&&(!semester||c.academicTerm?.endsWith(' / '+semester)))})).filter(s=>s.sections.length||(!schoolYear&&!semester&&!(s.sections||[]).length));
   const [expandedSubjects, setExpandedSubjects] = useState({});
   const [expandedSections, setExpandedSections] = useState({});
   const [users, setUsers] = useState([]);
@@ -178,8 +172,9 @@ const CoordinatorClasslistView = () => {
   };
 
   const openMoveModal = (enrollment, section, subject) => {
-    const availableSections = subjectsWithSections.filter(s=>['IT332','IT411'].includes(s.code)).flatMap(s=>(s.sections||[]).map(c=>({...c,subjectLabel:`${s.code} — ${s.name}`,subjectCode:s.code})))
-      .filter((s) => s.id !== section.id && !s.semesterArchived && isValidCapstoneSection(s.subjectCode,s.academicTerm,s.section))
+    // Any active section with a term; the server enforces subject/term history rules and reports conflicts.
+    const availableSections = subjectsWithSections.flatMap(s=>(s.sections||[]).map(c=>({...c,subjectLabel:`${s.code} — ${s.name}`,subjectCode:s.code})))
+      .filter((s) => s.id !== section.id && !s.semesterArchived && s.academicTerm)
       .sort((a, b) =>
         a.section.localeCompare(b.section, undefined, {
           numeric: true,
@@ -601,6 +596,9 @@ const CoordinatorClasslistView = () => {
               </div>
               {expandedSubjects[subject.id] && (
                 <div className="card-content" style={{ paddingTop: 0 }}>
+                  {!subject.sections?.length && (
+                    <p className="management-help">No sections yet. <Link to="/coordinator/setup?tab=subjects">Create a section in Academic setup</Link> (Add manually), or import a classlist.</p>
+                  )}
                   {subject.sections
                     ?.slice()
                     .sort((a, b) =>
