@@ -4,6 +4,7 @@ import {useCallback,useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {useAuth} from '../../context/AuthContext';
 import DashboardProgress from '../../components/DashboardProgress';
+import Countdown from '../../components/Countdown';
 import {EnrollmentStatus} from './StudentGroups';
 import api from '../../services/ApiService';
 import {STATUS,dateTime} from '../TrackingDashboard';
@@ -11,7 +12,7 @@ import {STATUS,dateTime} from '../TrackingDashboard';
 const todayInManila=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const submissionPath=r=>`/student/submissions/${r.deliverableId}?group=${r.groupId}&term=${encodeURIComponent(r.academicTerm||'')}`;
 function Requirement({row}){
-  return <article className="student-agenda-item"><div><strong>{row.deliverable}</strong><p>{row.subject} · {row.group||'No group'} · {dateTime(row.dueAt)}</p><span className={`tracking-status ${row.status}`}>{STATUS[row.status]}</span></div>{(row.canSubmit||row.submissionId)&&<Link className="btn btn-secondary" to={submissionPath(row)}>{row.submissionId?'View submission':row.canSubmit?'Submit link':'View history'}</Link>}</article>;
+  return <article className="student-agenda-item"><div><strong>{row.deliverable}</strong><p>{row.subject} · {row.group||'No group'} · {dateTime(row.dueAt)} <Countdown dueAt={row.dueAt} submitted={!!row.submissionId}/></p><span className={`tracking-status ${row.status}`}>{STATUS[row.status]}</span></div>{(row.canSubmit||row.submissionId)&&<Link className="btn btn-secondary" to={submissionPath(row)}>{row.submissionId?'View submission':row.canSubmit?'Submit link':'View history'}</Link>}</article>;
 }
 export default function StudentOverview({calendar=false}){
   const {user}=useAuth();

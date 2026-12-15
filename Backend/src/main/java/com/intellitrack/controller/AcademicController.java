@@ -163,7 +163,7 @@ public class AcademicController {
         if(changed) enrollments.findAllWithSectionAndSubject().stream().filter(e->e.getStudent()!=null
             &&e.getClassSection().getSubject().getId().equals(req.subjectId())&&Objects.equals(e.getClassSection().getAcademicTerm(),term))
             .map(e->e.getStudent().getId()).distinct().forEach(id->notifications.createNotification(id,
-                (req.active()?(req.id()==null?"New requirement: ":"Requirement updated: "):"Requirement archived: ")+d.getName()+" ? "+d.getSubject().getCode()+" ? "+term+". Deadline: "+req.dueAt()+" (Asia/Manila). Check My submissions."));
+                (req.active()?(req.id()==null?"New requirement: ":"Requirement updated: "):"Requirement archived: ")+d.getName()+" — "+d.getSubject().getCode()+" — "+term+". Deadline: "+req.dueAt()+" (Asia/Manila). Check My submissions."));
         audit.log("REQUIREMENT_UPDATED",access.current().getId().toString(),"Deadline","Requirement "+d.getId()+": "+old+" -> "+req.dueAt()+"; "+Objects.toString(req.reason(),"Created/updated"),"WEB");
         return map("id",d.getId());
     }

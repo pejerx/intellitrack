@@ -75,7 +75,7 @@ public class ProjectGroupService {
         var adviser=users.findById(adviserId).orElseThrow(()->new ResourceNotFoundException("Adviser not found"));
         if(!"adviser".equals(adviser.getRole())) throw new IllegalArgumentException("Choose an adviser account");
         if(group.getAdviser()==null||!group.getAdviser().getId().equals(adviserId))
-            group.getStudents().stream().filter(e->e.getStudent()!=null).map(e->e.getStudent().getId()).distinct().forEach(id->notifications.createNotification(id,"Your adviser for "+group.getTitle()+" ? "+group.getAcademicTerm()+" is now "+adviser.getFirstName()+" "+adviser.getLastName()+"."));
+            group.getStudents().stream().filter(e->e.getStudent()!=null).map(e->e.getStudent().getId()).distinct().forEach(id->notifications.createNotification(id,"Your adviser for "+group.getTitle()+" — "+group.getAcademicTerm()+" is now "+adviser.getFirstName()+" "+adviser.getLastName()+"."));
         if(group.getAdviser()==null||!group.getAdviser().getId().equals(adviserId)){
             notifications.createNotification(adviserId,"You were assigned to "+group.getTitle()+" — "+group.getAcademicTerm()+".");
             events.publishEvent(new ActivityEmailService.AdviserAssigned(groupId,adviserId,UUID.randomUUID().toString()));
@@ -99,7 +99,7 @@ public class ProjectGroupService {
                 throw new IllegalArgumentException(enrollment.getFullName()+" already belongs to "+other.get().getTitle());
             if(group.getStudents().stream().noneMatch(e->e.getId().equals(enrollment.getId()))) {
                 group.getStudents().add(enrollment);
-                if(enrollment.getStudent()!=null) notifications.createNotification(enrollment.getStudent().getId(),"You were assigned to "+group.getTitle()+" ? "+group.getAcademicTerm()+". View My groups & enrollment.");
+                if(enrollment.getStudent()!=null) notifications.createNotification(enrollment.getStudent().getId(),"You were assigned to "+group.getTitle()+" — "+group.getAcademicTerm()+". View My groups & enrollment.");
             }
         }
         return new ProjectGroupDTO(groups.save(group));
@@ -111,7 +111,7 @@ public class ProjectGroupService {
         for(var enrollment:selected) {
             if(group.getStudents().stream().noneMatch(e->e.getId().equals(enrollment.getId())))
                 throw new IllegalArgumentException("Student is not a current member of this group");
-            if(enrollment.getStudent()!=null) notifications.createNotification(enrollment.getStudent().getId(),"You were removed from "+group.getTitle()+" ? "+group.getAcademicTerm()+". Contact your coordinator about your group assignment. Your submission history is preserved.");
+            if(enrollment.getStudent()!=null) notifications.createNotification(enrollment.getStudent().getId(),"You were removed from "+group.getTitle()+" — "+group.getAcademicTerm()+". Contact your coordinator about your group assignment. Your submission history is preserved.");
             if(!enrollment.getFormerGroupIds().contains(groupId)) enrollment.getFormerGroupIds().add(groupId);
             if(enrollment.getStudent()!=null && enrollment.getStudent().getGroup()!=null && groupId.equals(enrollment.getStudent().getGroup().getId()))
                 enrollment.getStudent().setGroup(null);

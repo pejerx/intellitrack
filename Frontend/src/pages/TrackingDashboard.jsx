@@ -9,6 +9,7 @@ import CoordinatorSetupSteps from '../components/CoordinatorSetupSteps';
 import AdviserReview from '../components/AdviserReview';
 import GroupSubmissionOverview from '../components/GroupSubmissionOverview';
 import IndividualSubmissionOverview from '../components/IndividualSubmissionOverview';
+import Countdown from '../components/Countdown';
 
 export const STATUS = { SUBMITTED_ON_TIME:'On time', SUBMITTED_LATE:'Late', OVERDUE:'Overdue', DUE_TODAY:'Due today', AWAITING_SUBMISSION:'Awaiting submission' };
 export const dateTime = value => value ? new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(value)?value:value+'+08:00').toLocaleString('en-PH', {timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}) : '—';
@@ -95,7 +96,7 @@ export default function TrackingDashboard(){
     {coordinator&&<WorkspaceHistory kind="report" revision={report+notice}/>}
     {loading?<p role="status">Loading tracking data… The backend may take a moment to wake up.</p>:!list.length?<div className="tracking-empty">{coordinator&&filters.subject&&filters.term?'No active requirement has been provided for this subject and academic term. Add or activate a requirement in Deadlines & Calendar, or choose another term.':<>No requirements match this scope. {student?'Your classlist may not be linked yet, or your coordinator has not assigned requirements. Ask your coordinator to check the Google email used for your enrollment.':coordinator?'Assign terms and requirements in Academic setup, or adjust the filters.':'No assigned requirements match these filters. Your coordinator manages group assignments and deadlines.'}</>}</div>:student?<div className="student-requirements">{visible.map(r=><article className="student-requirement" key={r.enrollmentId+':'+r.deliverableId}>
       <div className="student-requirement-heading"><span className="student-subject">{r.subject}</span><span className={`tracking-status ${r.status}`}>{STATUS[r.status]}</span></div>
-      <h2>{r.deliverable}</h2><p className="student-due">Due {dateTime(r.dueAt)}</p>
+      <h2>{r.deliverable}</h2><p className="student-due">Due {dateTime(r.dueAt)} <Countdown dueAt={r.dueAt} submitted={!!r.submissionId}/></p>
       <dl><div><dt>Group</dt><dd>{r.group||'Not assigned'}</dd></div><div><dt>Adviser</dt><dd>{r.adviser||'Not assigned'}</dd></div><div><dt>Academic term</dt><dd>{r.academicTerm||'Not assigned'}</dd></div><div><dt>First submitted</dt><dd>{dateTime(r.firstSubmittedAt)}</dd></div></dl>
       {r.latestStatus==='SUBMITTED_LATE'&&r.status==='SUBMITTED_ON_TIME'&&<p className="tracking-help">Your replacement was late; your first submission remains on time.</p>}
       <div className="student-requirement-actions">{r.canSubmit?<Link className="btn btn-primary" to={`/student/submissions/${r.deliverableId}?group=${r.groupId}`}>{r.submissionId?'View submission / replace':'Submit project link'}</Link>:<p>{r.submissionBlockReason||'Ask your coordinator to assign you to a group before submitting.'}</p>}{!r.canSubmit&&r.submissionId&&<Link to={`/student/submissions/${r.deliverableId}?group=${r.groupId}&term=${encodeURIComponent(r.academicTerm||'')}`}>View submission history</Link>}{r.googleDocUrl&&<a href={r.googleDocUrl} target="_blank" rel="noreferrer">Open submitted link</a>}</div>

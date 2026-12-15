@@ -23,3 +23,7 @@ fieldset.tracking-filters { border: 0; padding: 0; margin-inline: 0; min-width: 
 .group-overview-table>table>thead>tr>th:nth-child(3){white-space:nowrap}
 .group-overview-table td{overflow-wrap:break-word}
 .group-overview-table th small,.group-detail-table th small{text-transform:none}
+
+/* Remaining time before a deadline (DMCT-002). */
+.deadline-countdown{display:inline-block;margin-left:6px;padding:2px 9px;border-radius:20px;font-size:12px;font-weight:600;color:#895704;background:#fff3d4;white-space:nowrap}
+.deadline-countdown.is-overdue{color:#a32032;background:#fde9ed}
