@@ -14,3 +14,8 @@
 # Google Cloud Service Account Credentials
 google-service-account.json
 *service-account*.json
+
+# Local uploaded files and stray lockfile
+uploads/
+Backend/uploads/
+Backend/package-lock.json
