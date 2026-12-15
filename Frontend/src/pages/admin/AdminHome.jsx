@@ -3,6 +3,7 @@ import {Link} from 'react-router-dom';
 import {Users, Settings2, ArrowUpRight, History, GraduationCap, BookOpen, ShieldCheck, ClipboardList} from 'lucide-react';
 import api from '../../services/ApiService';
 import AdminUsage from './AdminUsage';
+import CalendarConnection from '../../components/CalendarConnection';
 import '../../styles/Tracking.css';
 const roles=[['student','Students',GraduationCap],['adviser','Advisers',BookOpen],['coordinator','Coordinators',ClipboardList],['administrator','Administrators',ShieldCheck]];
 export default function AdminHome(){
@@ -12,6 +13,7 @@ export default function AdminHome(){
     <header className="tracking-header"><div><h1>Administration</h1><p>Account access, system settings, and a record of recent changes.</p></div><span className="workspace-context"><ShieldCheck size={16}/> Access & governance</span></header>
     {error&&<p role="alert" className="tracking-error">{error}</p>}
     <AdminUsage/>
+    <CalendarConnection endpoint="/google/calendar/coordinator/sync"/>
     <div className="admin-account-grid">{roles.map(([role,label,Icon])=><div className="admin-account-card" key={role}><Icon size={22} aria-hidden="true"/><span>{label}</span><strong>{(loading||error)?'—':users.filter(u=>u.role===role).length}</strong></div>)}</div>
     <div className="admin-shortcuts"><Link to="/admin/users"><Users size={24}/><div><h2>Manage accounts</h2><p>Create users and maintain role access.</p></div><ArrowUpRight size={20}/></Link><Link to="/admin/system"><Settings2 size={24}/><div><h2>System configuration</h2><p>Inspect the environment and connected services.</p></div><ArrowUpRight size={20}/></Link></div>
     <section className="admin-activity"><div className="workspace-section-heading"><div><History size={20}/><h2>Recent activity</h2></div><span>Latest 10 records</span></div>

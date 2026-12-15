@@ -37,7 +37,7 @@ public class GoogleWorkspaceService {
     }
     public boolean configured(){return configurationProblems().isEmpty();}
     public boolean connected(Long id,String purpose){return connections.findById(id+":"+purpose).map(c->c.getEncryptedRefreshToken()!=null).orElse(false);}
-    public List<String> tools(String role){return switch(role){case "student" -> List.of("calendar");case "coordinator" -> List.of("calendar","imports","reports");case "administrator" -> List.of("imports","reports");default -> List.of();};}
+    public List<String> tools(String role){return switch(role){case "student","adviser" -> List.of("calendar");case "coordinator","administrator" -> List.of("calendar","imports","reports");default -> List.of();};}
     private List<String> bundle(String purpose){return purpose.endsWith("-tools")?tools(purpose.replace("-tools","")):List.of(purpose);}
     private String scope(String purpose){
         if(purpose.endsWith("-tools"))return String.join(" ",bundle(purpose).stream().map(this::scope).toList());
@@ -46,12 +46,12 @@ public class GoogleWorkspaceService {
     @Transactional
     public Map<String,String> start(User user,String purpose){
         if(!configured())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,String.join(" ",configurationProblems()));
-        if(!Set.of("calendar","reports","mail","imports","student-tools","coordinator-tools","administrator-tools").contains(purpose))throw new IllegalArgumentException("Unknown connection purpose");
+        if(!Set.of("calendar","reports","mail","imports","student-tools","adviser-tools","coordinator-tools","administrator-tools").contains(purpose))throw new IllegalArgumentException("Unknown connection purpose");
         if(purpose.endsWith("-tools")&&!purpose.equals(user.getRole()+"-tools"))throw new org.springframework.security.access.AccessDeniedException("Google tools must match your assigned role");
         if("imports".equals(purpose)&&!Set.of("coordinator","administrator").contains(user.getRole()))throw new org.springframework.security.access.AccessDeniedException("Only coordinators and administrators can connect classlist imports");
         if("mail".equals(purpose)&&!"administrator".equals(user.getRole()))throw new org.springframework.security.access.AccessDeniedException("Only administrators can connect the deadline email sender");
         if("mail".equals(purpose)&&deadlineSender.isBlank())throw new IllegalArgumentException("Configure GOOGLE_DEADLINE_SENDER_EMAIL before connecting the sender");
-        if("calendar".equals(purpose)&&!Set.of("student","coordinator").contains(user.getRole()))throw new org.springframework.security.access.AccessDeniedException("Calendar sync is for students and coordinators");
+        if("calendar".equals(purpose)&&!Set.of("student","adviser","coordinator","administrator").contains(user.getRole()))throw new org.springframework.security.access.AccessDeniedException("Calendar sync requires a student or staff account");
         if("reports".equals(purpose)&&!Set.of("coordinator","administrator").contains(user.getRole()))throw new org.springframework.security.access.AccessDeniedException("Report export is for coordinators");
         String state=random(),verifier=random();
         var c=connections.findById(user.getId()+":"+purpose).orElseGet(GoogleConnection::new);
@@ -159,7 +159,7 @@ public class GoogleWorkspaceService {
         for(var row:unique.values()){
             String eventId=eventId(user.getId(),row.deliverableId());wanted.add(eventId);
             var start=row.dueAt().atZone(ZoneId.of("Asia/Manila"));
-            Map<String,Object> body=new LinkedHashMap<>();body.put("summary",row.subject()+": "+row.deliverable());body.put("description","IntelliTrack deadline • "+Objects.toString(row.academicTerm(),"Legacy term")+("coordinator".equals(user.getRole())?"\nMonitor submissions in IntelliTrack. Change deadlines in Academic setup, then sync again.":"\nSubmit your document, repository or website link in IntelliTrack."));
+            Map<String,Object> body=new LinkedHashMap<>();body.put("summary",row.subject()+": "+row.deliverable());body.put("description","IntelliTrack deadline • "+Objects.toString(row.academicTerm(),"Legacy term")+("student".equals(user.getRole())?"\nSubmit your document, repository or website link in IntelliTrack.":"adviser".equals(user.getRole())?"\nReview your groups' submissions in IntelliTrack.":"\nMonitor submissions in IntelliTrack. Change deadlines in Academic setup, then sync again."));
             // OffsetDateTime.toString() omits zero seconds, which is not RFC 3339.
             var timestamp=java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
             body.put("start",Map.of("dateTime",start.format(timestamp),"timeZone","Asia/Manila"));body.put("end",Map.of("dateTime",start.plusMinutes(15).format(timestamp),"timeZone","Asia/Manila"));

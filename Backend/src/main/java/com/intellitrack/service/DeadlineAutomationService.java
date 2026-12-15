@@ -86,8 +86,9 @@ public class DeadlineAutomationService {
             .sorted(Comparator.comparing(GoogleConnection::getNextAutoSyncAt,Comparator.nullsFirst(Comparator.naturalOrder()))).limit(3).forEach(c->{
                 var user=users.findById(c.getUserId()).orElse(null);if(user==null)return;
                 List<GoogleWorkspaceService.CalendarDeadline> desired;
-                if("student".equals(user.getRole()))desired=tracking.filter(tracking.rows(user),Map.of()).stream().map(r->new GoogleWorkspaceService.CalendarDeadline(r.deliverableId(),r.subject(),r.deliverable(),r.academicTerm(),r.dueAt())).distinct().toList();
-                else if("coordinator".equals(user.getRole()))desired=all.stream().filter(d->d.isActive()&&!d.isArchived()&&!semesters.archived(d.getAcademicTerm())&&d.getDueAt()!=null).map(d->new GoogleWorkspaceService.CalendarDeadline(d.getId(),d.getSubject()==null?"Subject":d.getSubject().getCode(),d.getName(),d.getAcademicTerm(),d.getDueAt())).toList();
+                // Students and advisers follow their own tracking scope; coordinators and administrators follow every active requirement.
+                if(Set.of("student","adviser").contains(user.getRole()))desired=tracking.filter(tracking.rows(user),Map.of()).stream().map(r->new GoogleWorkspaceService.CalendarDeadline(r.deliverableId(),r.subject(),r.deliverable(),r.academicTerm(),r.dueAt())).distinct().toList();
+                else if(Set.of("coordinator","administrator").contains(user.getRole()))desired=all.stream().filter(d->d.isActive()&&!d.isArchived()&&!semesters.archived(d.getAcademicTerm())&&d.getDueAt()!=null).map(d->new GoogleWorkspaceService.CalendarDeadline(d.getId(),d.getSubject()==null?"Subject":d.getSubject().getCode(),d.getName(),d.getAcademicTerm(),d.getDueAt())).toList();
                 else return;
                 String fingerprint=hash(desired.stream().map(Object::toString).sorted().toList().toString());
                 try{if(!fingerprint.equals(c.getCalendarFingerprint()))google.syncDeadlines(user,desired);

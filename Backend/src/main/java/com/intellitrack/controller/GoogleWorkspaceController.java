@@ -31,7 +31,7 @@ public class GoogleWorkspaceController {
         String state=body.get("state"),code=body.get("code");if(state==null||code==null)throw new IllegalArgumentException("Missing Google authorization response");
         return Map.of("purpose",google.finish(access.current(),state,code));
     }
-    @PostMapping("/calendar/sync") @PreAuthorize("hasRole('student')")
+    @PostMapping("/calendar/sync") @PreAuthorize("hasAnyRole('student','adviser')")
     public Map<String,Object> sync(@RequestParam String term){
         // Sync all terms to reconcile stale events; term is used to reject accidental unscoped requests.
         TrackingPolicy.term(term);if(term.isBlank())throw new IllegalArgumentException("Select an academic term");

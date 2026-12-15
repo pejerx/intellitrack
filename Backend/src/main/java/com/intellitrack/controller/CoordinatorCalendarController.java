@@ -17,7 +17,7 @@ public class CoordinatorCalendarController {
     public CoordinatorCalendarController(DeliverableRepository d,AccessService a,GoogleWorkspaceService g,com.intellitrack.service.SemesterService semesters){deliverables=d;access=a;google=g;this.semesters=semesters;}
 
     @PostMapping("/sync")
-    @PreAuthorize("hasRole('coordinator')")
+    @PreAuthorize("hasAnyRole('coordinator','administrator')")
     public Map<String,Object> sync(){
         // Always reconcile the entire catalog, never a filtered view that could remove other terms' events.
         var deadlines=deliverables.findAllWithSubjectAndSection().stream()

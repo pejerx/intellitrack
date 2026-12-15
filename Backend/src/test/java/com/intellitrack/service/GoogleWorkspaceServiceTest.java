@@ -135,7 +135,18 @@ class GoogleWorkspaceServiceTest {
         assertNotEquals(result.get("state"),records.get("7:calendar").getStateHash());
         assertThrows(AccessDeniedException.class,()->service.start(user("student"),"reports"));
         assertTrue(service.start(user("coordinator"),"calendar").get("url").contains("calendar.app.created"));
-        assertThrows(AccessDeniedException.class,()->service.start(user("adviser"),"calendar"));
+        // Every role can keep a deadline calendar; Drive access stays staff-only.
+        assertTrue(service.start(user("adviser"),"calendar").get("url").contains("calendar.app.created"));
+        assertTrue(service.start(user("administrator"),"calendar").get("url").contains("calendar.app.created"));
+        assertThrows(AccessDeniedException.class,()->service.start(user("adviser"),"reports"));
+        assertThrows(AccessDeniedException.class,()->service.start(user("adviser"),"imports"));
+    }
+    @Test void adviserAndAdministratorToolBundlesIncludeCalendar(){
+        var adviser=service.start(user("adviser"),"adviser-tools").get("url");
+        assertTrue(adviser.contains("calendar.app.created"));assertFalse(adviser.contains("drive.file"));assertFalse(adviser.contains("spreadsheets.readonly"));
+        var admin=service.start(user("administrator"),"administrator-tools").get("url");
+        assertTrue(admin.contains("calendar.app.created"));assertTrue(admin.contains("spreadsheets.readonly"));assertTrue(admin.contains("drive.file"));assertFalse(admin.contains("gmail.send"));
+        assertThrows(AccessDeniedException.class,()->service.start(user("adviser"),"coordinator-tools"));
     }
     @Test void wrongUserAndExpiredStateAreRejectedBeforeNetwork(){
         var result=service.start(user("student"),"calendar");

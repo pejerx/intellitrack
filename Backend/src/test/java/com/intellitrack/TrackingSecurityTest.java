@@ -97,6 +97,11 @@ class TrackingSecurityTest {
         var adviser=users.save(new User("Adviser","Test","calendar-adviser@test.invalid","hash","adviser"));
         mvc.perform(post("/api/google/calendar/coordinator/sync").header("Authorization",bearer(adviser))).andExpect(status().isForbidden());
         mvc.perform(post("/api/google/calendar/coordinator/sync").header("Authorization",bearer(coordinator))).andExpect(status().isConflict());
+        // Administrators sync every requirement like coordinators; advisers use the scoped sync. 409 = reached, Google not connected.
+        var admin=users.save(new User("Admin","Test","calendar-admin@test.invalid","hash","administrator"));
+        mvc.perform(post("/api/google/calendar/coordinator/sync").header("Authorization",bearer(admin))).andExpect(status().isConflict());
+        mvc.perform(post("/api/google/calendar/sync").param("term","2026-2027 / 1").header("Authorization",bearer(adviser))).andExpect(status().isConflict());
+        mvc.perform(post("/api/google/calendar/sync").param("term","2026-2027 / 1").header("Authorization",bearer(coordinator))).andExpect(status().isForbidden());
     }
     @Test void awaitingListIncludesOnlyUnenrolledGoogleStudentsAndClearsAfterEnrollment()throws Exception{
         student.setGoogleId("google-student");coordinator.setGoogleId("google-staff");users.saveAndFlush(student);users.saveAndFlush(coordinator);
