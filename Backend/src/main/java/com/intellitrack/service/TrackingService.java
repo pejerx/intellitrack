@@ -43,7 +43,13 @@ public class TrackingService {
         }).sorted(Comparator.comparing(EnrollmentView::term,Comparator.nullsLast(Comparator.reverseOrder()))
             .thenComparing(EnrollmentView::subject)).toList();
     }
-    public List<TrackingRow> rows(User user) {
+    public List<TrackingRow> rows(User user) { return build(user,false); }
+    /**
+     * Tracking rows plus one placeholder row (no requirement, no status) for every enrolled student who has no
+     * active requirement yet, so Google Sheets reports list the whole imported classlist from the start.
+     */
+    public List<TrackingRow> rowsWithRoster(User user) { return build(user,true); }
+    private List<TrackingRow> build(User user, boolean roster) {
         var archivedTerms=semesters.archivedTerms();
         var allGroups=groups.findAllWithAllRelations();
         Map<Long,ProjectGroup> byEnrollment=new HashMap<>();
@@ -65,8 +71,10 @@ public class TrackingService {
             if("adviser".equals(user.getRole()) && (g==null || g.getAdviser()==null || !g.getAdviser().getId().equals(user.getId()))) continue;
             if(!access.staff(user) && !Set.of("student","adviser").contains(user.getRole())) continue;
             var section=e.getClassSection(); var subject=section.getSubject();
+            boolean assigned=false;
             for(var d:active) {
                 if(d.getSubject()==null || !subject.getId().equals(d.getSubject().getId()) || !Objects.equals(section.getAcademicTerm(),d.getAcademicTerm())) continue;
+                assigned=true;
                 var s=student==null||g==null?null:byStudent.get(student.getId()+":"+g.getId()+":"+d.getId());
                 if(s==null && student!=null) for(var former:e.getFormerGroupIds()) {var previous=byStudent.get(student.getId()+":"+former+":"+d.getId());if(previous!=null && (!"adviser".equals(user.getRole()) || (previous.getGroup().getAdviser()!=null && previous.getGroup().getAdviser().getId().equals(user.getId())))){s=previous;break;}}
                 var first=s==null?null:s.getSubmittedAt();
@@ -79,6 +87,13 @@ public class TrackingService {
                     TrackingPolicy.status(first,d.getDueAt(),now),latest==null?null:TrackingPolicy.status(latest,d.getDueAt(),now),s==null?null:s.getGoogleDocUrl(),student!=null,
                     currentGroup!=null&&!archivedTerms.contains(section.getAcademicTerm()),
                     archivedTerms.contains(section.getAcademicTerm())?"This semester is archived. Your submissions are read-only.":currentGroup==null?"You are not currently assigned to a group. Contact your coordinator before submitting.":null));
+            }
+            if(roster && !assigned) {
+                var adviser=g==null?null:g.getAdviser();
+                result.add(new TrackingRow(e.getId(),student==null?null:student.getId(),e.getStudentId(),e.getFullName(),
+                    section.getSection(),subject.getId(),subject.getCode(),section.getAcademicTerm(),g==null?null:g.getId(),
+                    g==null?"Unassigned":g.getTitle(),adviser==null?null:adviser.getId(),adviser==null?"Unassigned":adviser.getFirstName()+" "+adviser.getLastName(),
+                    null,null,null,null,null,null,null,null,null,student!=null,false,null));
             }
         }
         return result;
@@ -96,7 +111,8 @@ public class TrackingService {
     public Map<String,Object> summary(List<TrackingRow> rows) {
         Map<String,Object> result=new LinkedHashMap<>();
         result.put("students",rows.stream().map(r->r.studentId()!=null?"user:"+r.studentId():r.studentNumber()==null||r.studentNumber().isBlank()?"enrollment:"+r.enrollmentId():"number:"+r.studentNumber()).distinct().count());
-        result.put("expected",rows.size());
+        // Roster placeholders (students without a requirement yet) count as students but not as expected submissions.
+        result.put("expected",rows.stream().filter(r->r.deliverableId()!=null).count());
         for(String status:List.of("SUBMITTED_ON_TIME","SUBMITTED_LATE","OVERDUE","DUE_TODAY","AWAITING_SUBMISSION"))
             result.put(status,rows.stream().filter(r->status.equals(r.status())).count());
         result.put("lateReplacements",rows.stream().filter(r->"SUBMITTED_LATE".equals(r.latestStatus()) && "SUBMITTED_ON_TIME".equals(r.status())).count());
