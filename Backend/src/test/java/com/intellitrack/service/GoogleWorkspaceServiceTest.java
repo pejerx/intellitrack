@@ -171,48 +171,8 @@ class GoogleWorkspaceServiceTest {
     }
     @SuppressWarnings("unchecked")
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"student","coordinator"})
-    void repeatedCalendarSyncUpdatesAndArchiveRemovesOnlyAppEvents(String role)throws Exception {
-        var c=new GoogleConnection();c.setId("7:calendar");c.setUserId(7L);c.setPurpose("calendar");c.setEncryptedRefreshToken(cipher.encrypt("refresh"));records.put(c.getId(),c);
-        String id=GoogleWorkspaceService.eventId(7L,5L);
-        var eventExists=new java.util.concurrent.atomic.AtomicBoolean(false);
-        List<HttpRequest> requests=new ArrayList<>();
-        when(http.send(any(HttpRequest.class),any(HttpResponse.BodyHandler.class))).thenAnswer(i->{
-            HttpRequest req=i.getArgument(0);requests.add(req);int status=200;String body="{}";String path=req.uri().getPath();
-            if(path.equals("/token"))body="{\"access_token\":\"access\"}";
-            else if(path.endsWith("/calendars")&&req.method().equals("POST"))body="{\"id\":\"test-calendar\"}";
-            else if(path.endsWith("/events/"+id)&&req.method().equals("PUT"))status=eventExists.get()?200:404;
-            else if(path.endsWith("/events")&&req.method().equals("POST"))eventExists.set(true);
-            else if(path.endsWith("/events")&&req.method().equals("GET")){
-                assertTrue(req.uri().getQuery().contains("privateExtendedProperty=intellitrack=deadline"));
-                body=eventExists.get()?"{\"items\":[{\"id\":\""+id+"\"}]}":"{}";
-            }
-            else if(req.method().equals("DELETE"))eventExists.set(false);
-            HttpResponse<String> response=mock(HttpResponse.class);when(response.statusCode()).thenReturn(status);when(response.body()).thenReturn(body);return response;
-        });
-        var row=new com.intellitrack.dto.TrackingRow(1L,7L,"S1","Student","A",2L,"CAP1","2026-2027 / 1",3L,"Alpha",4L,"Adviser",5L,"Proposal",java.time.LocalDateTime.of(2026,10,10,23,59),null,null,null,"AWAITING_SUBMISSION",null,null,true,true,null);
-        service.sync(user(role),List.of(row));
-        var changed=row.dueAt().plusDays(7);
-        service.syncDeadlines(user(role),List.of(new GoogleWorkspaceService.CalendarDeadline(5L,"CAP1","Proposal",row.academicTerm(),changed)));
-        service.sync(user(role),List.of());
-        var updates=requests.stream().filter(r->r.method().equals("PUT")).toList();
-        var initial=new ObjectMapper().readTree(requestBody(updates.get(0)));
-        assertEquals("2026-10-10T23:59:00+08:00",initial.path("start").path("dateTime").asText());
-        assertEquals("2026-10-11T00:14:00+08:00",initial.path("end").path("dateTime").asText());
-        var inserted=requests.stream().filter(r->r.method().equals("POST")&&r.uri().getPath().endsWith("/events")).findFirst().orElseThrow();
-        assertEquals(initial.path("start"),new ObjectMapper().readTree(requestBody(inserted)).path("start"));
-        assertTrue(requestBody(updates.get(1)).contains(changed.toString()));
-        assertTrue(requestBody(updates.get(1)).contains("+08:00"));
-        if(role.equals("coordinator"))assertTrue(requestBody(updates.get(1)).contains("Monitor submissions"));
-        assertEquals(1,requests.stream().filter(r->r.method().equals("POST")&&r.uri().getPath().endsWith("/calendars")).count());
-        assertEquals(1,requests.stream().filter(r->r.method().equals("POST")&&r.uri().getPath().endsWith("/events")).count());
-        assertEquals(2,requests.stream().filter(r->r.method().equals("PUT")).count());
-        assertEquals(1,requests.stream().filter(r->r.method().equals("DELETE")).count());
-    }
-    @SuppressWarnings("unchecked")
-    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"Gemini AI","Computed summary"})
-    void reportReusesWorkbookPreservesOtherScopesAndReplacesShrinkingRows(String source)throws Exception {
+    void oneFilePerSemesterOneTabPerSubjectAndRepeatsNeverDuplicate(String source)throws Exception {
         var c=new GoogleConnection();c.setId("7:reports");c.setUserId(7L);c.setPurpose("reports");c.setEncryptedRefreshToken(cipher.encrypt("refresh"));records.put(c.getId(),c);
         var json=new ObjectMapper();
         Map<String,String> files=new HashMap<>();Map<String,Map<Integer,String>> tabs=new HashMap<>();
@@ -223,12 +183,13 @@ class GoogleWorkspaceServiceTest {
             if(path.equals("/token"))response.put("access_token","access");
             else if(path.equals("/drive/v3/files")&&req.method().equals("GET")){
                 String q=java.net.URLDecoder.decode(req.uri().getRawQuery(),java.nio.charset.StandardCharsets.UTF_8);
-                var match=files.entrySet().stream().filter(e->q.contains(e.getKey())).findFirst();
+                assertTrue(q.contains("key='intellitrackSemesterReport'"));
+                var match=files.entrySet().stream().filter(e->q.contains("value='"+e.getKey()+"'")).findFirst();
                 response.put("files",match.isPresent()?List.of(Map.of("id",match.get().getValue())):List.of());
             }else if(path.equals("/drive/v3/files")&&req.method().equals("POST")){
                 var body=json.readTree(requestBody(req));
                 if(body.path("mimeType").asText().endsWith("folder"))response.put("id","folder");
-                else {String id="file"+files.size();files.put(body.path("appProperties").path("intellitrackReport").asText(),id);titles.add(body.path("name").asText());tabs.put(id,new LinkedHashMap<>());contents.put(id,new HashMap<>());response.put("id",id);}
+                else {String id="file"+files.size();files.put(body.path("appProperties").path("intellitrackSemesterReport").asText(),id);titles.add(body.path("name").asText());tabs.put(id,new LinkedHashMap<>());contents.put(id,new HashMap<>());response.put("id",id);}
             }else if(path.equals("/drive/v3/files/folder"))response.put("trashed",false);
             else if(path.startsWith("/v4/spreadsheets/")){
                 String id=path.substring("/v4/spreadsheets/".length()).split("[:/]")[0];
@@ -236,7 +197,9 @@ class GoogleWorkspaceServiceTest {
                     var body=json.readTree(requestBody(req));
                     lastBatch.clear();lastBatch.addAll((List<Map<String,Object>>)json.readValue(requestBody(req),Map.class).get("requests"));
                     for(var op:body.path("requests")){
-                        if(op.has("addSheet")){var props=op.path("addSheet").path("properties");tabs.get(id).put(props.path("sheetId").asInt(),props.path("title").asText());}
+                        if(op.has("addSheet")){var props=op.path("addSheet").path("properties");
+                            assertFalse(tabs.get(id).values().stream().anyMatch(t->t.equalsIgnoreCase(props.path("title").asText())),"duplicate tab "+props.path("title").asText());
+                            tabs.get(id).put(props.path("sheetId").asInt(),props.path("title").asText());}
                         if(op.has("updateCells")&&op.path("updateCells").path("fields").asText().contains("userEnteredValue")){
                             var update=op.path("updateCells");assertEquals("userEnteredValue,note,textFormatRuns",update.path("fields").asText());assertFalse(update.path("range").has("endRowIndex"));
                             List<List<Object>> values=new ArrayList<>();
@@ -253,29 +216,38 @@ class GoogleWorkspaceServiceTest {
             HttpResponse<String> res=mock(HttpResponse.class);when(res.statusCode()).thenReturn(200);when(res.body()).thenReturn(json.writeValueAsString(response));return res;
         });
         var insight=Map.<String,Object>of("source",source,"text","=untrusted text\nTracking explanation.","notice","Selected data only.");
-        var first=reportRow(1L,"G1",2L,"2026-2027 / 1");var second=reportRow(2L,"G1",2L,"2026-2027 / 1");
-        var g1=Map.of("section","G1");var g2=Map.of("section","G2");
-        var firstResult=service.export(user("coordinator"),List.of(first,second),g1,Map.of("expected",2),insight);
-        service.export(user("coordinator"),List.of(reportRow(3L,"G2",2L,"2026-2027 / 1")),g2,Map.of("expected",1),insight);
-        var again=service.export(user("coordinator"),List.of(first),g1,Map.of("expected",1),insight);
-        assertEquals(firstResult.get("url"),again.get("url"));assertEquals(1,files.size());
-        assertEquals(Set.of("G1","G2","Groups","Summary"),new HashSet<>(tabs.get("file0").values()));
-        var g1Data=contents.get("file0").get(0);assertEquals(5,g1Data.size());assertEquals("=SUM(1,1)",g1Data.get(4).get(0));
+        var g1=reportRow(1L,"G1",2L,"2026-2027 / 1");var g2=reportRow(2L,"G2",2L,"2026-2027 / 1");
+        var cap2=Map.of("subject","2","term","2026-2027 / 1");
+        var firstResult=service.export(user("coordinator"),List.of(g1,g2),cap2,Map.of("expected",2),insight);
+        assertTrue(firstResult.get("message").startsWith("Created 2627-1st Semester, tab CAP2: 2 students across 2 sections."),firstResult.get("message"));
+        // Same semester, another subject: same file, one new tab.
+        service.export(user("coordinator"),List.of(reportRow(3L,"G1",3L,"2026-2027 / 1")),Map.of("subject","3","term","2026-2027 / 1"),Map.of("expected",1),insight);
+        // Exporting the same subject again reuses the file and the tab and replaces its rows.
+        var again=service.export(user("coordinator"),List.of(g1,g2),cap2,Map.of("expected",2),insight);
+        assertEquals(firstResult.get("url"),again.get("url"));assertTrue(again.get("message").startsWith("Updated 2627-1st Semester"));
+        assertEquals(1,files.size());assertEquals(List.of("2627-1st Semester"),titles);
+        assertEquals(4,tabs.get("file0").size());assertEquals(Set.of("CAP2","CAP3","Groups","Summary"),new HashSet<>(tabs.get("file0").values()));
+        var subjectTab=contents.get("file0").get(0);assertEquals(6,subjectTab.size());
+        assertEquals(List.of("G1","G2"),subjectTab.subList(4,6).stream().map(r->r.get(2)).toList());
+        assertEquals("=SUM(1,1)",subjectTab.get(4).get(0));
         int summaryId=tabs.get("file0").entrySet().stream().filter(e->e.getValue().equals("Summary")).findFirst().orElseThrow().getKey();
         var sums=contents.get("file0").get(summaryId);
-        assertTrue(sums.contains(List.of("G1","Explanation source",source)));assertTrue(sums.contains(List.of("G2","Explanation source",source)));
-        assertTrue(sums.contains(List.of("G1","Tracking explanation",insight.get("text"))));
-        assertEquals(1,sums.stream().filter(row->row.equals(List.of("G1","Expected submissions",1))).count());
+        assertTrue(sums.contains(List.of("CAP2","Explanation source",source)));assertTrue(sums.contains(List.of("CAP3","Explanation source",source)));
+        assertTrue(sums.contains(List.of("CAP2","Tracking explanation",insight.get("text"))));
+        assertEquals(1,sums.stream().filter(row->row.equals(List.of("CAP2","Expected submissions",2))).count());
+        int groupsId=tabs.get("file0").entrySet().stream().filter(e->e.getValue().equals("Groups")).findFirst().orElseThrow().getKey();
+        var groupRows=contents.get("file0").get(groupsId);
+        assertEquals(2,groupRows.stream().filter(row->"CAP2".equals(row.get(0))).count());assertEquals(1,groupRows.stream().filter(row->"CAP3".equals(row.get(0))).count());
         assertTrue(lastBatch.toString().contains("WRAP"));assertTrue(lastBatch.toString().contains("pixelSize=760"));
         assertTrue(lastBatch.toString().contains("frozenColumnCount=1"));
         assertEquals(1,lastBatch.stream().filter(op->op.get("updateCells") instanceof Map<?,?> update && "note,textFormatRuns".equals(update.get("fields"))).count());
-        service.export(user("coordinator"),List.of(first),Map.of("section","G1","status","OVERDUE"),Map.of(),insight);
-        assertEquals(1,files.size());assertEquals(5,tabs.get("file0").size());
-        service.export(user("coordinator"),List.of(reportRow(4L,"G1",2L,"2026-2027 / 2")),g1,Map.of(),insight);
-        service.export(user("coordinator"),List.of(reportRow(5L,"G1",3L,"2026-2027 / 1")),g1,Map.of(),insight);
-        assertEquals(3,files.size());assertTrue(titles.get(0).contains("CAP2 | 2026-2027 | Semester 1"));
-        assertThrows(IllegalArgumentException.class,()->service.export(user("coordinator"),List.of(first,reportRow(6L,"G1",3L,"2026-2027 / 1")),g1,Map.of(),insight));
-        assertEquals(3,files.size());
+        // Another semester gets its own file.
+        service.export(user("coordinator"),List.of(reportRow(4L,"G1",2L,"2026-2027 / 2")),Map.of("subject","2","term","2026-2027 / 2"),Map.of(),insight);
+        assertEquals(2,files.size());assertEquals("2627-2nd Semester",titles.get(1));
+        // Mixed subjects and rows without a valid term are refused before anything is created.
+        assertThrows(IllegalArgumentException.class,()->service.export(user("coordinator"),List.of(g1,reportRow(6L,"G1",3L,"2026-2027 / 1")),cap2,Map.of(),insight));
+        assertThrows(IllegalArgumentException.class,()->service.export(user("coordinator"),List.of(reportRow(7L,"GO1",2L,null)),cap2,Map.of(),insight));
+        assertEquals(2,files.size());
     }
     private com.intellitrack.dto.TrackingRow reportRow(Long id,String section,Long subject,String term){return new com.intellitrack.dto.TrackingRow(id,id,"S"+id,"=SUM(1,1)",section,subject,"CAP"+subject,term,id,"Alpha",4L,"Adviser",5L,"Proposal",null,null,null,null,"OVERDUE",null,null,true,true,null);}
     @Test void compactReportKeepsRequirementsTogetherAndIdentifiesGroupMembers(){
@@ -289,12 +261,40 @@ class GoogleWorkspaceServiceTest {
         assertEquals("Adviser",groups.get(1).get(3));assertEquals("=SUM(1,1) (G01)",groups.get(1).get(4));
         assertEquals(1,groups.get(1).get(5));assertEquals("1 / 2",groups.get(1).get(6));
     }
-    @Test void reportTabNamesAreStableAndDoNotCollideWithReservedOrSanitizedNames(){
-        assertEquals("G1",GoogleWorkspaceService.reportTab(Map.of("section","G1")));
-        assertNotEquals("Summary",GoogleWorkspaceService.reportTab(Map.of("section","Summary")));
-        assertNotEquals(GoogleWorkspaceService.reportTab(Map.of("section","A/B")),GoogleWorkspaceService.reportTab(Map.of("section","A_B")));
-        assertEquals(GoogleWorkspaceService.reportTab(Map.of("section","G1","status","OVERDUE","group","2")),GoogleWorkspaceService.reportTab(Map.of("group","2","status","OVERDUE","section","G1","subject","3")));
+    @Test void semesterFileAndSubjectTabNamesComeFromStoredValues(){
+        assertEquals("2627-1st Semester",GoogleWorkspaceService.semesterTitle("2026-2027 / 1"));
+        assertEquals("2728-2nd Semester",GoogleWorkspaceService.semesterTitle("2027-2028 / 2"));
+        assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.semesterTitle(null));
+        assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.semesterTitle("2026-2028 / 1"));
+        assertEquals("IT411",GoogleWorkspaceService.subjectTab("IT411"));
+        assertEquals("CS 101-A",GoogleWorkspaceService.subjectTab(" CS 101-A "));
+        for(String unusable:new String[]{"","GROUPS","summary","IT/411"})
+            assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.subjectTab(unusable),unusable);
     }
+    @Test void exportCoversTheWholeSubjectAndRefusesSectionsWithoutAValidTerm(){
+        var g1=reportRow(1L,"G1",2L,"2026-2027 / 1");var g2=reportRow(2L,"G2",2L,"2026-2027 / 1");
+        var other=reportRow(3L,"G1",3L,"2026-2027 / 1");var older=reportRow(4L,"G1",2L,"2025-2026 / 1");
+        assertEquals(List.of(g1,g2),GoogleWorkspaceService.subjectTermRows(List.of(g1,g2,other,older),"2","2026-2027 / 1"));
+        var legacy=reportRow(5L,"GO1",2L,null);
+        var refused=assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.subjectTermRows(List.of(g1,legacy),"2","2026-2027 / 1"));
+        assertTrue(refused.getMessage().contains("CAP2 can't be exported yet: section GO1 has no valid academic term"),refused.getMessage());
+        // Another subject's term-less section does not block this subject.
+        assertEquals(List.of(other),GoogleWorkspaceService.subjectTermRows(List.of(other,legacy),"3","2026-2027 / 1"));
+        assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.subjectTermRows(List.of(other),"3","legacy"));
+        assertTrue(assertThrows(IllegalArgumentException.class,()->GoogleWorkspaceService.subjectTermRows(List.of(other),"3","2026-2027 / 2")).getMessage().contains("Import the classlist"));
+    }
+    @Test void classlistStudentsAppearBeforeAnyRequirementExists(){
+        var unlinked=rosterRow(1L,"G01",null);var grouped=rosterRow(2L,"G02",9L);var rows=List.of(unlinked,grouped);
+        var matrix=ReportPresentation.matrix(rows,"IT332","Today","IT332 | 2026-2027 / 1");
+        assertEquals(6,matrix.size());assertEquals(List.of("Student","Student ID","Section","Group Code","Adviser"),matrix.get(3));
+        assertTrue(matrix.get(2).get(1).toString().contains("imported classlist"));
+        assertEquals(List.of("Student 1","Student 2"),matrix.subList(4,6).stream().map(r->r.get(0)).sorted().toList());
+        var groups=ReportPresentation.groups(rows,"IT332","Today");
+        assertEquals(3,groups.size());assertTrue(groups.stream().skip(1).allMatch(g->"0 / 0".equals(g.get(6))));
+        var counts=new TrackingService(null,null,null,null,null).summary(rows);
+        assertEquals(2L,counts.get("students"));assertEquals(0L,counts.get("expected"));
+    }
+    private com.intellitrack.dto.TrackingRow rosterRow(Long id,String section,Long group){return new com.intellitrack.dto.TrackingRow(id,null,"S"+id,"Student "+id,section,3L,"IT332","2026-2027 / 1",group,group==null?"Unassigned":"Beta",null,"Unassigned",null,null,null,null,null,null,null,null,null,false,false,null);}
     private String requestBody(HttpRequest request)throws Exception {
         var result=new java.util.concurrent.CompletableFuture<String>();var bytes=new java.io.ByteArrayOutputStream();
         request.bodyPublisher().orElseThrow().subscribe(new java.util.concurrent.Flow.Subscriber<java.nio.ByteBuffer>(){

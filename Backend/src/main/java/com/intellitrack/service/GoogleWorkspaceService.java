@@ -182,23 +182,25 @@ public class GoogleWorkspaceService {
         if(rows.isEmpty())throw new IllegalArgumentException("No submissions match this export. Adjust the filters first.");
         var firstRow=rows.get(0);
         if(rows.stream().anyMatch(r->!Objects.equals(r.subjectId(),firstRow.subjectId())||!Objects.equals(r.academicTerm(),firstRow.academicTerm())))
-            throw new IllegalArgumentException("Choose one subject and academic term before exporting. Each subject and semester has its own report file.");
-        String tab=reportTab(filters);
-        String workbookKey=hash("reports-v3:"+user.getId()+":"+firstRow.subjectId()+":"+Objects.toString(firstRow.academicTerm(),"Legacy"));
-        String title="IntelliTrack | "+firstRow.subject()+" | "+Objects.toString(firstRow.academicTerm(),"Unassigned term").replace(" / "," | Semester ");
+            throw new IllegalArgumentException("Choose one subject and academic term before exporting. Each semester has one report file with a tab per subject.");
+        // One file per academic term (in the connected report owner's Drive), one tab per subject code.
+        String term=firstRow.academicTerm(),title=semesterTitle(term),tab=subjectTab(firstRow.subject());
         var c=connection(user,"reports");String token=accessToken(c);
         if(c.getFolderId()!=null)try{var folder=api(token,"GET","https://www.googleapis.com/drive/v3/files/"+encode(c.getFolderId())+"?fields=id,trashed",null);if(Boolean.TRUE.equals(folder.get("trashed")))c.setFolderId(null);}
         catch(ResponseStatusException ex){if(ex.getStatusCode().value()!=404)throw ex;c.setFolderId(null);}
         if(c.getFolderId()==null){var folder=api(token,"POST","https://www.googleapis.com/drive/v3/files",Map.of("name","IntelliTrack Reports","mimeType","application/vnd.google-apps.folder"));c.setFolderId((String)folder.get("id"));connections.save(c);}
         String stamp=LocalDateTime.now(ZoneId.of("Asia/Manila")).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        String search="trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='intellitrackReport' and value='"+workbookKey+"' }";
+        // The file is found by a hidden tag holding the term, so renaming it in Drive never causes a duplicate.
+        // Older per-subject files use a different tag ("intellitrackReport") and are left untouched.
+        String search="trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='"+SEMESTER_REPORT_TAG+"' and value='"+term+"' }";
         var found=maps(api(token,"GET","https://www.googleapis.com/drive/v3/files?q="+encode(search)+"&fields=files(id)&orderBy=createdTime&pageSize=1",null).get("files"));
         boolean created=found.isEmpty();
         // Tag at creation so retries can recover the same file after a failed Sheets update.
-        String id=created?(String)api(token,"POST","https://www.googleapis.com/drive/v3/files",Map.of("name",title,"mimeType","application/vnd.google-apps.spreadsheet","parents",List.of(c.getFolderId()),"appProperties",Map.of("intellitrackReport",workbookKey))).get("id"):(String)found.get(0).get("id");
+        String id=created?(String)api(token,"POST","https://www.googleapis.com/drive/v3/files",Map.of("name",title,"mimeType","application/vnd.google-apps.spreadsheet","parents",List.of(c.getFolderId()),"appProperties",Map.of(SEMESTER_REPORT_TAG,term))).get("id"):(String)found.get(0).get("id");
         String base="https://sheets.googleapis.com/v4/spreadsheets/"+id;
         var sheets=maps(api(token,"GET",base+"?fields=sheets(properties)",null).get("sheets"));
-        Map<String,Integer> sheetIds=new LinkedHashMap<>();
+        // Google Sheets tab names are case-insensitive, so match existing tabs the same way to avoid a duplicate-tab error.
+        Map<String,Integer> sheetIds=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Map<Integer,Integer> rowCounts=new HashMap<>();Map<Integer,Integer> columnCounts=new HashMap<>();
         for(var sheet:sheets){var props=(Map<?,?>)sheet.get("properties");int sid=((Number)props.get("sheetId")).intValue();sheetIds.put(props.get("title").toString(),sid);if(props.get("gridProperties") instanceof Map<?,?> grid&&grid.get("rowCount") instanceof Number count)rowCounts.put(sid,count.intValue());if(props.get("gridProperties") instanceof Map<?,?> grid&&grid.get("columnCount") instanceof Number count)columnCounts.put(sid,count.intValue());}
         List<Object> additions=new ArrayList<>();
@@ -222,11 +224,11 @@ public class GoogleWorkspaceService {
         sums.add(List.of("How to read", "Start with the student matrix: each requirement is a column. Groups lists member names and counts for this export scope. Submitted status cells link to the current document; cell notes show first and latest submission times."));
         sums.add(List.of("Status guide", "On time: first submitted by the deadline. Late: first submitted after it. Overdue: deadline passed and nothing submitted. Awaiting / Due today: not submitted yet. * means an on-time submission was later replaced after the deadline."));
         sums.add(List.of("Count example", "7 students with 5 requirements each means 35 expected submissions. A group with 1 / 15 submitted has 14 missing submissions, not 14 missing students. Due today may overlap other dashboard counts; do not add it as a separate total."));
-        sums.add(List.of("Snapshot dates", "Each report scope has its own update time. A section exported earlier may differ from All Students. Re-export that section to refresh it; never add overlapping snapshots together."));
+        sums.add(List.of("Snapshot dates", "Each subject tab has its own update time and always covers every section of that subject. Re-export a subject to refresh its tab; other subjects keep their last export."));
         sums.add(List.of("Explanation source",text(insight.get("source"))));
         sums.add(List.of("Tracking explanation",text(insight.get("text")).length()>700?text(insight.get("text")).substring(0,700)+"... See application analytics for the full explanation.":text(insight.get("text"))));
         sums.add(List.of("Explanation notice",text(insight.get("notice"))));
-        sums.add(List.of("Data used","Selected tracking data only; no document content was read. Each scope is a separate snapshot; do not add overlapping scopes together."));
+        sums.add(List.of("Data used","Tracking data and the imported classlist only; no document content was read. Each subject's rows are a separate snapshot of that subject."));
         List<List<Object>> scopedSummary=new ArrayList<>();scopedSummary.add(List.of("Report scope","Field","Value"));
         for(var line:sums)scopedSummary.add(List.of(tab,line.get(0),line.get(1)));
         groupValues=mergeReportScope(token,base,"Groups",tab,groupValues,newTabs.contains("Groups"));
@@ -271,46 +273,45 @@ public class GoogleWorkspaceService {
             }
             annotatedRows.add(Map.of("values",cells));
         }
-        formatting.add(Map.of("updateCells",Map.of("start",Map.of("sheetId",matrixSheet,"rowIndex",4,"columnIndex",5),"rows",annotatedRows,"fields","note,textFormatRuns")));
+        if(!reportRequirements.isEmpty())formatting.add(Map.of("updateCells",Map.of("start",Map.of("sheetId",matrixSheet,"rowIndex",4,"columnIndex",5),"rows",annotatedRows,"fields","note,textFormatRuns")));
         formatting.add(columnWidth(sheetIds.get("Summary"),2,3,760));
         api(token,"POST","https://sheets.googleapis.com/v4/spreadsheets/"+id+":batchUpdate",Map.of("requests",formatting));
         c.setLastSuccessAt(Instant.now());connections.save(c);
-        return Map.of("url","https://docs.google.com/spreadsheets/d/"+id+"/edit#gid="+sheetIds.get(tab),"tab",tab,"message","Updated "+tab+" in "+title+". Other report scopes retain their last exported snapshots.");
+        long students=reportStudents.size(),sections=rows.stream().map(TrackingRow::section).distinct().count();
+        return Map.of("url","https://docs.google.com/spreadsheets/d/"+id+"/edit#gid="+sheetIds.get(tab),"tab",tab,"message",(created?"Created ":"Updated ")+title+", tab "+tab+": "+students+(students==1?" student":" students")+" across "+sections+(sections==1?" section":" sections")+". Other subject tabs were not changed.");
     }
-    public synchronized Map<String,String> exportNoRequirements(User user,Map<String,String> filters){
-        String subject=filters.getOrDefault("subjectName","").strip(),term=filters.getOrDefault("term","").strip();
-        if(subject.isBlank()||term.isBlank())throw new IllegalArgumentException("Choose one subject and academic term before exporting.");
-        String stamp=LocalDateTime.now(ZoneId.of("Asia/Manila")).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        String key=hash("reports-empty-v1:"+user.getId()+":"+filters.get("subject")+":"+term);
-        String title="IntelliTrack | "+subject+" | "+term.replace(" / "," | Semester ")+" | No active requirements";
-        var c=connection(user,"reports");String token=accessToken(c);
-        String search="trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet' and appProperties has { key='intellitrackEmptyReport' and value='"+key+"' }";
-        var found=maps(api(token,"GET","https://www.googleapis.com/drive/v3/files?q="+encode(search)+"&fields=files(id)&orderBy=createdTime&pageSize=1",null).get("files"));
-        boolean created=found.isEmpty();
-        String id=created?(String)api(token,"POST","https://www.googleapis.com/drive/v3/files",Map.of("name",title,"mimeType","application/vnd.google-apps.spreadsheet","appProperties",Map.of("intellitrackEmptyReport",key))).get("id"):(String)found.get(0).get("id");
-        var values=List.of(
-            List.of("IntelliTrack report scope",subject),
-            List.of("Academic term",term),
-            List.of("Report status","No active requirement has been provided for this subject and academic term."),
-            List.of("What this means","No active requirements are assigned to this subject and term, so there are no student-requirement submissions to count."),
-            List.of("Next step","Add or activate a requirement in Deadlines & Calendar, then export again."),
-            List.of("Generated (Asia/Manila)",stamp),
-            List.of("Filters", "Subject ID: "+filters.get("subject")+" | Term: "+term)
-        );
-        List<Object> cells=values.stream().map(row->Map.of("values",row.stream().map(value->Map.of("userEnteredValue",Map.of("stringValue",value))).toList())).map(x->(Object)x).toList();
-        api(token,"POST","https://sheets.googleapis.com/v4/spreadsheets/"+id+":batchUpdate",Map.of("requests",List.of(Map.of("updateCells",Map.of("start",Map.of("sheetId",0,"rowIndex",0,"columnIndex",0),"rows",cells,"fields","userEnteredValue")),Map.of("repeatCell",Map.of("range",Map.of("sheetId",0,"startRowIndex",0,"endRowIndex",1,"endColumnIndex",2),"cell",Map.of("userEnteredFormat",Map.of("backgroundColor",Map.of("red",0.5,"green",0.0,"blue",0.125),"textFormat",Map.of("bold",true,"foregroundColor",Map.of("red",1,"green",1,"blue",1)))),"fields","userEnteredFormat")),columnWidth(0,0,2,300))));
-        c.setLastSuccessAt(Instant.now());connections.save(c);
-        return Map.of("url","https://docs.google.com/spreadsheets/d/"+id+"/edit#gid=0","tab","No active requirements","message","Created or updated the no-active-requirements report for "+subject+" | "+term+".");
+    static final String SEMESTER_REPORT_TAG="intellitrackSemesterReport";
+    /** "2026-2027 / 1" becomes "2627-1st Semester". Terms without a valid school year and semester are refused. */
+    static String semesterTitle(String term){
+        if(!properTerm(term))throw new IllegalArgumentException("These students' sections have no valid academic term. Assign one in Academic setup under \"Sections and groups without an academic term\", then export again.");
+        return term.substring(2,4)+term.substring(7,9)+"-"+("1".equals(term.substring(12))?"1st":"2nd")+" Semester";
     }
-    static String reportTab(Map<String,String> filters){
-        String section=filters.getOrDefault("section","");
-        String name=section.isBlank()?"All Students":section;
-        var extra=new TreeMap<String,String>();
-        for(String key:List.of("group","adviser","deliverable","status","search"))if(!filters.getOrDefault(key,"").isBlank())extra.put(key,filters.get(key));
-        String clean=name.replaceAll("[\\[\\]:*?/\\\\\\p{Cntrl}]","_");
-        boolean altered=!clean.equals(name)||clean.length()>60||Set.of("groups","summary","all students").contains(clean.toLowerCase(Locale.ROOT))&&!section.isBlank();
-        clean=clean.substring(0,Math.min(clean.length(),60));
-        return clean+(!extra.isEmpty()?" - filtered "+hash(section+extra).substring(0,10):altered?" - "+hash(section).substring(0,10):"");
+    /** The worksheet tab is the subject code exactly as stored. Unusable codes are reported, never renamed. */
+    static String subjectTab(String code){
+        String tab=code==null?"":code.strip();
+        if(tab.isEmpty())throw new IllegalArgumentException("This subject has no subject code, so it has no worksheet tab. Ask the administrator to set its code, then export again.");
+        if(tab.length()>100||tab.matches(".*[\\[\\]:*?/\\\\'\\p{Cntrl}].*"))
+            throw new IllegalArgumentException("Subject code '"+tab+"' can't be used as a Google Sheets tab name. Ask the administrator to correct the subject code; IntelliTrack does not rename subjects automatically.");
+        if(Set.of("groups","summary").contains(tab.toLowerCase(Locale.ROOT)))
+            throw new IllegalArgumentException("Subject code '"+tab+"' is the same as the report's "+tab+" tab, so it can't have its own tab. Ask the administrator to correct the subject code.");
+        return tab;
+    }
+    static boolean properTerm(String term){try{return TrackingPolicy.term(term)!=null;}catch(IllegalArgumentException invalid){return false;}}
+    /**
+     * Rows for one subject tab: every enrolled student of that subject and term (from the imported classlist),
+     * regardless of on-screen filters. Refused when any section of the subject lacks a valid academic term,
+     * because those students could not be placed in a semester file.
+     */
+    public static List<TrackingRow> subjectTermRows(List<TrackingRow> all,String subjectId,String term){
+        var subjectRows=all.stream().filter(r->subjectId.equals(String.valueOf(r.subjectId()))).toList();
+        String code=subjectRows.isEmpty()?"This subject":subjectRows.get(0).subject();
+        var improper=new TreeSet<String>();
+        for(var r:subjectRows)if(!properTerm(r.academicTerm()))improper.add(r.section());
+        if(!improper.isEmpty())throw new IllegalArgumentException(code+" can't be exported yet: section"+(improper.size()==1?" ":"s ")+String.join(", ",improper)+(improper.size()==1?" has":" have")+" no valid academic term. Assign one in Academic setup under \"Sections and groups without an academic term\", then export again.");
+        if(!properTerm(term))throw new IllegalArgumentException("Choose a school year and semester before exporting. Reports are filed by semester.");
+        var rows=subjectRows.stream().filter(r->term.equals(r.academicTerm())).toList();
+        if(rows.isEmpty())throw new IllegalArgumentException("No students are enrolled in "+code+" for "+term+". Import the classlist first, then export.");
+        return rows;
     }
     @SuppressWarnings("unchecked")
     private List<List<Object>> mergeReportScope(String token,String base,String name,String scope,List<List<Object>> replacement,boolean fresh){

@@ -164,6 +164,21 @@ class TrackingIntegrationTest {
         groupService.removeStudents(group.getId(),List.of(own.get(0).id()));em.flush();
         assertTrue(tracking.studentEnrollments(alice).get(0).groups().isEmpty());
     }
+    @Test void reportRosterListsImportedStudentsBeforeAnyRequirementExists(){
+        requirement.setActive(false);
+        var section=group.getStudents().get(0).getClassSection();
+        var imported=new StudentEnrollment();imported.setProgression(StudentEnrollment.Progression.ELIGIBLE);imported.setStudentId("2024-0001");imported.setFullName("Not Yet Signed In");imported.setEmail("pending@example.test");imported.setClassSection(section);em.persist(imported);em.flush();
+        assertTrue(tracking.rows(coordinator).isEmpty());
+        var roster=tracking.filter(tracking.rowsWithRoster(coordinator),Map.of("term",TERM));
+        assertEquals(3,roster.size());assertTrue(roster.stream().allMatch(r->r.deliverableId()==null&&r.status()==null));
+        var unlinked=roster.stream().filter(r->"Not Yet Signed In".equals(r.studentName())).findFirst().orElseThrow();
+        assertFalse(unlinked.linked());assertEquals("A",unlinked.section());assertEquals("Unassigned",unlinked.group());
+        assertEquals("Alpha",roster.stream().filter(r->r.studentId()!=null&&r.studentId().equals(alice.getId())).findFirst().orElseThrow().group());
+        assertEquals(3L,tracking.summary(roster).get("students"));assertEquals(0L,tracking.summary(roster).get("expected"));
+        // Once a requirement is active the roster adds nothing: every student already has a requirement row.
+        requirement.setActive(true);em.flush();
+        assertEquals(tracking.rows(coordinator).size(),tracking.rowsWithRoster(coordinator).size());
+    }
     @Test void eachStudentHasOwnRowAndAdviserOnlySeesAssignedGroups(){
         assertEquals(1,tracking.rows(alice).size());
         assertEquals(2,tracking.rows(adviser).size());

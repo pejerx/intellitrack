@@ -14,7 +14,7 @@ public class GoogleWorkspaceController {
     private final GoogleWorkspaceService google; private final TrackingService tracking; private final AccessService access;
     @org.springframework.beans.factory.annotation.Autowired private WorkspaceHistoryService history;
     @Value("${app.calendar-automation.enabled:true}") private boolean calendarAutomation;
-    @GetMapping("/reports/history") @PreAuthorize("hasAnyRole('coordinator','administrator')") public List<Map<String,Object>> reportHistory(){var u=access.current();return history.list(u,"REPORT_EXPORT",tracking.rows(u));}
+    @GetMapping("/reports/history") @PreAuthorize("hasAnyRole('coordinator','administrator')") public List<Map<String,Object>> reportHistory(){var u=access.current();return history.list(u,"REPORT_EXPORT",tracking.rowsWithRoster(u));}
     @Value("${app.frontend.base-url:http://localhost:3000}") private String frontend;
     private final TrackingSummaryService summaries;
     public GoogleWorkspaceController(GoogleWorkspaceService g,TrackingService t,AccessService a,TrackingSummaryService s){google=g;tracking=t;access=a;summaries=s;}
@@ -38,6 +38,22 @@ public class GoogleWorkspaceController {
         var u=access.current();return google.sync(u,tracking.filter(tracking.rows(u),Map.of()).stream().filter(r->r.academicTerm()!=null).toList());
     }
     @PostMapping("/reports/export") @PreAuthorize("hasAnyRole('coordinator','administrator')")
-    public Map<String,String> export(@RequestParam Map<String,String> filters){var u=access.current();var rows=tracking.filter(tracking.rows(u),filters);var result=rows.isEmpty()?google.exportNoRequirements(u,filters):google.export(u,rows,filters,tracking.summary(rows),summaries.summarize(u.getId(),u.getRole(),rows));history.save(u,"REPORT_EXPORT",filters,rows,result);return result;}
+    public Map<String,String> export(@RequestParam Map<String,String> filters){
+        var u=access.current();var all=tracking.rowsWithRoster(u);
+        String subject=filters.getOrDefault("subject","").strip(),term=filters.getOrDefault("term","").strip();
+        if(subject.isBlank()||term.isBlank()){
+            // No explicit subject or term: use the single subject and term shown on screen.
+            var shown=tracking.filter(all,filters).stream().map(r->List.of(String.valueOf(r.subjectId()),r.academicTerm()==null?"legacy":r.academicTerm())).distinct().toList();
+            if(shown.size()!=1)throw new IllegalArgumentException("Choose one subject and academic term before exporting. Each semester has one report file with a tab per subject.");
+            if(subject.isBlank())subject=shown.get(0).get(0);if(term.isBlank())term=shown.get(0).get(1);
+        }
+        // The subject's tab always holds every section and every enrolled student of that subject and term;
+        // on-screen filters (section, status, search...) only narrow the dashboard view.
+        var rows=GoogleWorkspaceService.subjectTermRows(all,subject,term);
+        var assignments=rows.stream().filter(r->r.deliverableId()!=null).toList();
+        var scope=Map.of("subject",subject,"term",term);
+        var result=google.export(u,rows,scope,tracking.summary(rows),summaries.summarize(u.getId(),u.getRole(),assignments));
+        history.save(u,"REPORT_EXPORT",scope,rows,result);return result;
+    }
     private String enc(String value){return URLEncoder.encode(value,StandardCharsets.UTF_8);}
 }
